@@ -29,8 +29,52 @@ def _bring_existing_to_front() -> None:
         user32.SetForegroundWindow(hwnd)
 
 
+def selftest(image: Path, out: Path, timeout: float = 60.0) -> int:
+    """Verificação do build: lê uma imagem pelo processo do motor e grava o resultado em JSON.
+
+    Uso: GTINCapturePro.exe --selftest foto.jpg resultado.json   (0 = leu, 1 = não leu, 2 = erro)
+    """
+    import io
+    import json
+    import time
+
+    from PIL import Image
+
+    from gtin_capture.engine.worker import EngineWorker
+
+    def write(data: dict) -> None:
+        Path(out).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    try:
+        with Image.open(image) as im:
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "PNG")
+    except Exception as exc:
+        write({"status": "error", "message": str(exc), "codes": []})
+        return 2
+    worker = EngineWorker()
+    worker.start()
+    try:
+        worker.submit(1, buf.getvalue(), "full")
+        end = time.time() + timeout
+        while time.time() < end:
+            got = worker.poll()
+            if got:
+                _, res = got
+                write({"status": res.status, "codes": [r.code for r in res.reads],
+                       "confidence": [r.confidence for r in res.reads], "elapsed": res.elapsed})
+                return 0 if res.status == "ok" else 1
+            time.sleep(0.05)
+        write({"status": "error", "message": "tempo esgotado", "codes": []})
+        return 2
+    finally:
+        worker.stop()
+
+
 def main() -> None:
     multiprocessing.freeze_support()
+    if len(sys.argv) == 4 and sys.argv[1] == "--selftest":
+        sys.exit(selftest(Path(sys.argv[2]), Path(sys.argv[3])))
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)  # coordenadas do Tk = pixels reais da tela
     except Exception:
