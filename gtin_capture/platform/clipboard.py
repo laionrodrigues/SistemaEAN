@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PIL import Image, ImageGrab
 
+from ..imageio import ImageTooLarge, load_image, normalize
+
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 log = logging.getLogger("gtin.clipboard")
 
@@ -120,21 +122,28 @@ def _grab():
 
 
 def get_clipboard_image() -> Image.Image | None:
-    """Imagem copiada (ex.: 'Copiar imagem' no navegador) ou 1º arquivo de imagem copiado no Explorer."""
+    """Imagem copiada (ex.: 'Copiar imagem' no navegador) ou 1º arquivo de imagem copiado no Explorer.
+
+    Já vem com a rotação do celular aplicada e reduzida a 40 MP. Levanta ImageTooLarge se o arquivo
+    copiado for grande demais para abrir com segurança.
+    """
     try:
         data = _grab()
+    except Image.DecompressionBombError as exc:
+        raise ImageTooLarge(str(exc)) from exc
     except Exception:
         log.exception("falha ao ler imagem da área de transferência")
         return None
     if isinstance(data, Image.Image):
-        return data.convert("RGB")
+        return normalize(data)
     if isinstance(data, list):
         for name in data:
             p = Path(name)
             if p.suffix.lower() in SUPPORTED_EXTENSIONS and p.is_file():
                 try:
-                    with Image.open(p) as im:
-                        return im.convert("RGB")
+                    return load_image(p)
+                except ImageTooLarge:
+                    raise
                 except Exception:
                     log.exception("arquivo copiado não pôde ser aberto")
     return None

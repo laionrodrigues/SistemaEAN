@@ -34,9 +34,13 @@ class _Dialog(tk.Toplevel):
     def center(self):
         self.update_idletasks()
         w, h = self.winfo_width(), self.winfo_height()
-        x = self.winfo_pointerx() - w // 2
-        y = self.winfo_pointery() - h // 2
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        px, py = self.winfo_pointerx(), self.winfo_pointery()
+        try:
+            from ..platform.screen import place_dialog, work_area_at
+            x, y = place_dialog(work_area_at(px, py), (px, py), (w, h))
+        except Exception:
+            x, y = max(0, px - w // 2), max(0, py - h // 2)
+        self.geometry(f"+{x}+{y}")
         self.grab_set()
         self.focus_force()
 
