@@ -1,0 +1,82 @@
+"""Leitura das barras com zxing-cpp e votação entre variações."""
+from __future__ import annotations
+
+from typing import Callable
+
+import cv2
+import numpy as np
+import zxingcpp
+
+from .gtin import expand_upce, is_valid_gtin
+from .preprocess import variants
+from .types import Confidence
+
+_FORMATS = (zxingcpp.BarcodeFormat.EANUPC, zxingcpp.BarcodeFormat.ITF)
+
+
+def _code_from(result) -> str | None:
+    text = str(getattr(result, "text", "") or "").strip()
+    fmt = str(getattr(result, "format", "")).upper()
+    if "UPCE" in fmt or "UPC_E" in fmt:
+        text = expand_upce(text) or ""
+    if "ITF" in fmt and len(text) != 14:
+        return None
+    return text if is_valid_gtin(text) else None
+
+
+def _read(img: np.ndarray, **kw) -> list:
+    try:
+        return zxingcpp.read_barcodes(np.ascontiguousarray(img), formats=_FORMATS, **kw)
+    except Exception:
+        return []
+
+
+def _box(result, scale: float) -> tuple[int, int, int, int]:
+    p = result.position
+    xs = [p.top_left.x, p.top_right.x, p.bottom_left.x, p.bottom_right.x]
+    ys = [p.top_left.y, p.top_right.y, p.bottom_left.y, p.bottom_right.y]
+    return (int(min(xs) / scale), int(min(ys) / scale), int(max(xs) / scale), int(max(ys) / scale))
+
+
+def decode_whole(img: np.ndarray, cancel: Callable[[], bool]) -> tuple[dict[str, int], dict[str, tuple[int, int, int, int]]]:
+    """zxing na imagem inteira em 1x, 0.5x e 2x (2x só se a imagem for pequena)."""
+    votes: dict[str, int] = {}
+    boxes: dict[str, tuple[int, int, int, int]] = {}
+    h, w = img.shape[:2]
+    scales = [1.0, 0.5] + ([2.0] if max(h, w) <= 1400 else [])
+    for s in scales:
+        if cancel():
+            return {}, {}
+        im = img if s == 1.0 else cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+        for r in _read(im):
+            code = _code_from(r)
+            if code:
+                votes[code] = votes.get(code, 0) + 1
+                boxes.setdefault(code, _box(r, s))
+    return votes, boxes
+
+
+def decode_crop(crop: np.ndarray, cancel: Callable[[], bool], early_stop: int = 3) -> dict[str, int]:
+    """Cada variação que lê vale um voto. Para cedo quando um código tem votos suficientes."""
+    votes: dict[str, int] = {}
+    for _name, var in variants(crop):
+        if cancel():
+            return {}
+        seen = set()
+        for r in _read(var, try_rotate=True, try_downscale=True):
+            code = _code_from(r)
+            if code and code not in seen:
+                seen.add(code)
+                votes[code] = votes.get(code, 0) + 1
+        if votes and max(votes.values()) >= early_stop and len(votes) == 1:
+            break
+    return votes
+
+
+def barcode_confidence(votes: dict[str, int]) -> tuple[str, Confidence] | None:
+    if not votes:
+        return None
+    best = max(votes, key=lambda c: (votes[c], len(c)))
+    if len(votes) == 1 and votes[best] >= 2:
+        return best, "high"
+    return best, "medium"
