@@ -1,0 +1,32 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "GTIN Capture (app)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "gtin_capture.main",
+            "cwd": "${workspaceFolder}",
+            "justMyCode": true,
+            "subProcess": true
+        },
+        {
+            "name": "GTIN Capture (app, dados de teste)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "gtin_capture.main",
+            "cwd": "${workspaceFolder}",
+            "env": { "GTIN_DATA_DIR": "${workspaceFolder}\testdata\appdata" },
+            "subProcess": true
+        },
+        {
+            "name": "Benchmark v10 (fotos sintéticas)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}\tools\benchmark.py",
+            "args": ["--data", "testdata\synthetic", "--engine", "v10", "--jobs", "8"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        }
+    ]
+}
