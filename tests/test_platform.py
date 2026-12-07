@@ -121,3 +121,26 @@ def test_clipboard_image_keeps_exif_rotation(tmp_path, monkeypatch):
     Image.new("RGB", (400, 200), "white").save(p, "JPEG", exif=exif.tobytes())
     monkeypatch.setattr(clipboard, "_grab", lambda: [str(p)])
     assert clipboard.get_clipboard_image().size == (200, 400)
+
+
+def test_dialog_centered_on_left_monitor():
+    from gtin_capture.platform.screen import place_dialog
+
+    left = (-1920, 0, 0, 1040)  # área útil do monitor à esquerda
+    assert place_dialog(left, (-500, 300), (400, 200)) == (-700, 200)
+
+
+def test_dialog_kept_inside_monitor_edges():
+    from gtin_capture.platform.screen import place_dialog
+
+    main = (0, 0, 1920, 1040)
+    assert place_dialog(main, (10, 10), (400, 200)) == (0, 0)
+    assert place_dialog(main, (1910, 1030), (400, 200)) == (1520, 840)
+
+
+def test_work_area_at_pointer_is_real_monitor():
+    from gtin_capture.platform.screen import pointer_position, work_area_at
+
+    x, y = pointer_position()
+    l, t, r, b = work_area_at(x, y)
+    assert l <= x <= r and t <= y <= b and r - l > 100
