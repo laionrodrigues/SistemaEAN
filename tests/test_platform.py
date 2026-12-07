@@ -76,3 +76,28 @@ def test_hotkey_other_error_message():
     m._user32 = _FakeUser32()
     m._last_error = lambda: 5
     assert m._register(2, 0, VK_F8, "F8") == "Não foi possível registrar F8 (erro do Windows 5)."
+
+
+def test_sequence_number_changes_on_copy(saved_clipboard):
+    before = clipboard.sequence_number()
+    clipboard.set_clipboard_text("7891000315507")
+    assert clipboard.sequence_number() != before
+
+
+def test_open_failure_is_logged(monkeypatch, caplog):
+    class Busy:
+        def __getattr__(self, name):
+            return getattr(clipboard._user32_real, name)
+
+        def OpenClipboard(self, hwnd):
+            return 0
+
+        def GetOpenClipboardWindow(self):
+            return 0
+
+    monkeypatch.setattr(clipboard, "_user32_real", clipboard._user32, raising=False)
+    monkeypatch.setattr(clipboard, "_user32", Busy())
+    monkeypatch.setattr(clipboard.time, "sleep", lambda s: None)
+    with caplog.at_level("WARNING", logger="gtin.clipboard"):
+        assert clipboard.get_clipboard_text() is None
+    assert any("área de transferência" in r.message for r in caplog.records)

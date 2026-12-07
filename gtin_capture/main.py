@@ -83,7 +83,10 @@ def main() -> None:
         _bring_existing_to_front()
         return
 
+    from gtin_capture.platform.power import disable_power_throttling
     from gtin_capture.storage.logsetup import setup_logging
+
+    disable_power_throttling()
     from gtin_capture.ui.app import GTINApp
 
     setup_logging()

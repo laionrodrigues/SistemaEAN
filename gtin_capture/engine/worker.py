@@ -17,8 +17,11 @@ log = logging.getLogger("gtin.worker")
 def _child_main(jobs: "mp.Queue", results: "mp.Queue") -> None:
     from PIL import Image
 
+    from ..platform.power import disable_power_throttling
     from .ocr import get_engine
     from .pipeline import scan
+
+    disable_power_throttling()  # o motor roda em segundo plano: sem isto o Windows o põe nos núcleos lentos
 
     try:
         get_engine()  # aquecimento: a primeira leitura não paga o carregamento do OCR

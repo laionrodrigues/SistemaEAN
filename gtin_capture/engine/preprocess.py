@@ -37,21 +37,29 @@ def _deglare(g: np.ndarray) -> np.ndarray:
 
 
 def variants(crop: np.ndarray) -> Iterator[tuple[str, np.ndarray]]:
-    """Variações do recorte, da mais barata à mais cara."""
-    yield "original", crop
+    """Variações do recorte, baratas primeiro e com famílias intercaladas.
+
+    A votação conta famílias (ver decode.family): intercalar faz duas famílias diferentes
+    aparecerem logo, e um código legível para cedo.
+    """
+    yield "original", crop  # família base
     g = _gray(crop)
-    yield "gray", g
+    yield "otsu", cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]  # família binária
+    small = cv2.resize(g, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    if min(small.shape) >= 40:
+        yield "half", small  # família half (barata)
     clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(g)
     yield "clahe", clahe
-    sharp = _unsharp(g)
-    yield "unsharp", sharp
-    yield "otsu", cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
     block = max(15, (min(g.shape) // 8) | 1)
     yield "adaptive", cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, 7)
+    sharp = _unsharp(g)
+    yield "unsharp", sharp
     deglare = _deglare(g)
     yield "deglare", deglare
+    yield "deglare_otsu", cv2.threshold(deglare, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 7))
     yield "close_v", cv2.morphologyEx(sharp, cv2.MORPH_CLOSE, kernel)
+    yield "gray", g
 
     scales = [2, 3] + ([4] if min(g.shape) < 120 else [])
     for s in scales:
@@ -61,7 +69,3 @@ def variants(crop: np.ndarray) -> Iterator[tuple[str, np.ndarray]]:
         yield f"x{s}", up
         yield f"x{s}_unsharp", _unsharp(up)
         yield f"x{s}_otsu", cv2.threshold(up, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
-    small = cv2.resize(g, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    if min(small.shape) >= 40:
-        yield "half", small
-    yield "deglare_otsu", cv2.threshold(deglare, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
