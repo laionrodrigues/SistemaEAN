@@ -28,8 +28,14 @@ def _child_main(jobs: "mp.Queue", results: "mp.Queue") -> None:
     except Exception:
         pass
     slow = float(os.environ.get("GTIN_TEST_SLOW_SCAN", "0") or 0)
+    parent = mp.parent_process()
     while True:
-        job = jobs.get()
+        try:
+            job = jobs.get(timeout=1.0)
+        except queue.Empty:
+            if parent is not None and not parent.is_alive():
+                return  # o app foi encerrado (até à força): o motor não pode ficar órfão
+            continue
         if job is None:
             return
         job_id, png, mode = job
