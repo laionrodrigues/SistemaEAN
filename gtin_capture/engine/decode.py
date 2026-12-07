@@ -14,11 +14,15 @@ from .types import Confidence
 _FORMATS = (zxingcpp.BarcodeFormat.EANUPC, zxingcpp.BarcodeFormat.ITF)
 
 
-def _code_from(result) -> str | None:
+def _code_from(result, allow_upce: bool = True) -> str | None:
     text = str(getattr(result, "text", "") or "").strip()
-    fmt = str(getattr(result, "format", "")).upper()
-    if "UPCE" in fmt or "UPC_E" in fmt:
-        text = expand_upce(text) or ""
+    fmt = str(getattr(result, "format", "")).upper().replace("-", "").replace("_", "")
+    if "UPCE" in fmt:
+        # UPC-E é raro e o zxing acha UPC-E falsos dentro de faixas de um EAN-13
+        if not allow_upce:
+            return None
+        if len(text) == 8:
+            text = expand_upce(text) or ""
     if "ITF" in fmt and len(text) != 14:
         return None
     return text if is_valid_gtin(text) else None
@@ -49,7 +53,7 @@ def decode_whole(img: np.ndarray, cancel: Callable[[], bool]) -> tuple[dict[str,
             return {}, {}
         im = img if s == 1.0 else cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
         for r in _read(im):
-            code = _code_from(r)
+            code = _code_from(r, allow_upce=False)
             if code:
                 votes[code] = votes.get(code, 0) + 1
                 boxes.setdefault(code, _box(r, s))

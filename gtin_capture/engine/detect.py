@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 MIN_SCORE = 0.45
+OPENCV_MIN_SCORE = 0.6
 _WORK_SIDE = 1200
 
 
@@ -97,7 +98,8 @@ def find_candidates(img: np.ndarray, cancel: Callable[[], bool], max_candidates:
     if ok and pts is not None:
         for quad in np.asarray(pts, np.float32).reshape(-1, 4, 2):
             theta, sc = _score_quad(gray_s, tensors, quad, 1.0)
-            found.append((quad, theta, min(1.0, sc * 1.2)))
+            # o detector do OpenCV é treinado para códigos de barras: não descartar por foto borrada
+            found.append((quad, theta, max(OPENCV_MIN_SCORE, min(1.0, sc * 1.2))))
     if cancel():
         return []
 

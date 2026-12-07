@@ -11,9 +11,8 @@ import numpy as np
 
 from .gtin import is_valid_gtin
 
-BAND_HEIGHT = 0.42  # fração da altura das barras
 BAND_MARGIN_X = 0.15  # o 1º dígito do EAN-13 fica fora das barras, à esquerda
-WIDTH_RATIO = (0.60, 1.15)  # largura do texto / largura das barras
+WIDTH_RATIO = (0.45, 1.15)  # largura do texto / largura das barras (EAN-8 e fontes estreitas ~0.5)
 
 _ENGINE = None
 _LOCK = threading.Lock()
@@ -34,8 +33,8 @@ def get_engine():
     return _ENGINE
 
 
-def _run(img: np.ndarray) -> list[tuple[str, float, float]]:
-    """Retorna (dígitos, x_min, x_max) por caixa de texto, nas coordenadas de img."""
+def _run(img: np.ndarray) -> list[tuple[str, float, float, float, float]]:
+    """(dígitos, x_min, x_max, y_centro, altura) por caixa de texto, nas coordenadas de img."""
     try:
         res = get_engine()(img)
     except Exception:
@@ -48,60 +47,65 @@ def _run(img: np.ndarray) -> list[tuple[str, float, float]]:
         if not digits or boxes is None:
             continue
         b = np.asarray(boxes[i], np.float32).reshape(-1, 2)
-        out.append((digits, float(b[:, 0].min()), float(b[:, 0].max())))
+        out.append((digits, float(b[:, 0].min()), float(b[:, 0].max()),
+                    float(b[:, 1].mean()), float(b[:, 1].max() - b[:, 1].min())))
     return out
 
 
-def _band_candidates(band: np.ndarray, bar_width: float) -> set[str]:
-    h, w = band.shape[:2]
-    if h < 4 or w < 10:
-        return set()
-    scale = max(1.0, 72.0 / h)
-    pad = 16
-    img = cv2.resize(band, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    img = cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-    parts = sorted(_run(img), key=lambda p: p[1])
-    if not parts:
-        return set()
-    to_band = lambda x: (x - pad) / scale  # noqa: E731
-    lo, hi = bar_width * WIDTH_RATIO[0], bar_width * WIDTH_RATIO[1]
+def _lines(parts):
+    """Agrupa caixas na mesma linha (o OCR às vezes quebra o número em pedaços)."""
+    lines: list[list] = []
+    for p in sorted(parts, key=lambda p: p[3]):
+        for line in lines:
+            if abs(line[0][3] - p[3]) < max(line[0][4], p[4]) * 0.6:
+                line.append(p)
+                break
+        else:
+            lines.append([p])
+    return [sorted(line, key=lambda p: p[1]) for line in lines]
+
+
+def _crop_candidates(crop: np.ndarray, bars_x: tuple[int, int]) -> set[str]:
+    """Lê o recorte do código e aceita só números alinhados às barras e com largura compatível."""
+    h, w = crop.shape[:2]
+    scale = max(1.0, 240.0 / h) if h < 240 else min(1.0, 1400.0 / w)
+    img = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale != 1.0 else crop
+    # sem borda artificial: uma moldura branca faz o detector de texto do RapidOCR não achar nada
+    parts = [(d, x1 / scale, x2 / scale, yc / scale, hh / scale) for d, x1, x2, yc, hh in _run(img)]
+    bx1, bx2 = bars_x
+    bw = bx2 - bx1
+    lo, hi = bw * WIDTH_RATIO[0], bw * WIDTH_RATIO[1]
+    left, right = bx1 - BAND_MARGIN_X * bw, bx2 + BAND_MARGIN_X * bw
     found: set[str] = set()
-    options = [(p[0], p[1], p[2]) for p in parts]
-    joined = "".join(p[0] for p in parts)
-    options.append((joined, parts[0][1], parts[-1][2]))
-    for digits, x1, x2 in options:
-        span = to_band(x2) - to_band(x1)
-        if len(digits) in (8, 12, 13, 14) and is_valid_gtin(digits) and lo <= span <= hi:
-            found.add(digits)
+    for line in _lines(parts):
+        options = [(p[0], p[1], p[2]) for p in line]
+        if len(line) > 1:
+            options.append(("".join(p[0] for p in line), line[0][1], line[-1][2]))
+        for digits, x1, x2 in options:
+            center = (x1 + x2) / 2
+            if (len(digits) in (8, 12, 13, 14) and is_valid_gtin(digits) and lo <= x2 - x1 <= hi
+                    and bx1 <= center <= bx2 and x1 >= left and x2 <= right):
+                found.add(digits)
     return found
 
 
 def ocr_band(rectified: np.ndarray, bars_box: tuple[int, int, int, int], cancel: Callable[[], bool]) -> str | None:
+    """OCR só dentro do recorte retificado do código (nunca na imagem inteira).
+
+    Aceita um número de 8/12/13/14 dígitos com dígito verificador válido, centrado nas barras e com
+    largura entre 45% e 115% da largura das barras. Tenta também o recorte girado 180°.
+    """
     if cancel():
         return None
-    H, W = rectified.shape[:2]
-    x1, y1, x2, y2 = bars_box
-    bw, bh = x2 - x1, y2 - y1
-    if bw <= 0 or bh <= 0:
+    W = rectified.shape[1]
+    x1, _y1, x2, _y2 = bars_box
+    if x2 - x1 <= 0:
         return None
-    bx1 = max(0, int(x1 - BAND_MARGIN_X * bw))
-    bx2 = min(W, int(x2 + BAND_MARGIN_X * bw))
-    band_h = int(BAND_HEIGHT * bh)
-    below = rectified[y2:min(H, y2 + band_h), bx1:bx2]
-    above = rectified[max(0, y1 - band_h):y1, bx1:bx2]
-
-    found: set[str] = set()
-    for band in (below, cv2.rotate(above, cv2.ROTATE_180) if above.size else above):
+    found = _crop_candidates(rectified, (x1, x2))
+    if not found:
         if cancel():
             return None
-        if band.size:
-            found |= _band_candidates(band, bw)
-        if found:
-            break
-    if not found:
-        for band in (cv2.rotate(below, cv2.ROTATE_180) if below.size else below, above):
-            if cancel():
-                return None
-            if band.size:
-                found |= _band_candidates(band, bw)
+        found = _crop_candidates(cv2.rotate(rectified, cv2.ROTATE_180), (W - x2, W - x1))
+    if cancel():
+        return None
     return found.pop() if len(found) == 1 else None

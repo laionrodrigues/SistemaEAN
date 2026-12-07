@@ -15,10 +15,18 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
 
 
+def _unique(folder: Path, prefix: str, ext: str) -> Path:
+    base = f"{prefix}-{_stamp()}"
+    path, n = folder / f"{base}{ext}", 1
+    while path.exists():
+        path, n = folder / f"{base}-{n}{ext}", n + 1
+    return path
+
+
 def save_for_test(folder: Path, image: Image.Image, gtin: str) -> Path:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"real-{_stamp()}.jpg"
+    path = _unique(folder, "real", ".jpg")
     image.convert("RGB").save(path, "JPEG", quality=95)
     labels = folder / "labels.csv"
     new = not labels.exists()
@@ -33,7 +41,7 @@ def save_for_test(folder: Path, image: Image.Image, gtin: str) -> Path:
 def save_diagnostic(folder: Path, crop: Image.Image) -> Path:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"falha-{_stamp()}.png"
+    path = _unique(folder, "falha", ".png")
     crop.convert("RGB").save(path, "PNG")
     return path
 
