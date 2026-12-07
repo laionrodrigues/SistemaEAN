@@ -113,3 +113,51 @@ def test_save_failure_keeps_memory(data, monkeypatch):
     h2 = History()
     h2.load()
     assert [r.code for r in h2.records] == ["7891000315507", "96385074"]
+
+
+def test_locked_file_is_not_treated_as_corrupt(data, monkeypatch):
+    from pathlib import Path
+
+    h = History()
+    h.load()
+    h.add(rec("7891000315507"))
+    h.save()
+    h.add(rec("96385074"))
+    h.save()
+    real_read = Path.read_text
+
+    def locked(self, *a, **k):
+        if self.name == "history_v10.json":
+            raise PermissionError("arquivo em uso")
+        return real_read(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    h2 = History()
+    warnings = h2.load()
+    assert any("não pôde ser lido" in w for w in warnings)
+    assert h2.save_disabled
+    h2.add(rec("17891000315504"))
+    assert h2.save() is False  # nunca sobrescreve um arquivo que não conseguiu ler
+    monkeypatch.undo()
+    monkeypatch.setenv("GTIN_DATA_DIR", str(data))
+    h3 = History()
+    h3.load()
+    assert [r.code for r in h3.records] == ["7891000315507", "96385074"]
+    assert not list(data.glob("history.corrupt-*.json"))
+
+
+def test_corrupt_but_rename_fails_does_not_overwrite(data, monkeypatch):
+    (data / "history_v10.json").write_text("[{lixo", encoding="utf-8")
+    real_replace = os.replace
+
+    def fail_rename(src, dst):
+        if "corrupt" in str(dst):
+            raise PermissionError("em uso")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_rename)
+    h = History()
+    warnings = h.load()
+    assert not any("preservado" in w for w in warnings)
+    assert h.save_disabled and h.save() is False
+    assert (data / "history_v10.json").read_text(encoding="utf-8") == "[{lixo"

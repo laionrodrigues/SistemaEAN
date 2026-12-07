@@ -122,3 +122,43 @@ def test_clipboard_busy_is_reported_not_copied(tmp_path, monkeypatch):
     assert act == Status("7891000315507 está na lista, mas NÃO foi copiado (área de transferência ocupada). "
                          "Use 'Copiar selecionados'.", "danger")
     assert [r.code for r in h.records] == ["7891000315507"]
+
+
+def test_review_invalid_keeps_record(ctl):
+    ctl.start_batch()
+    ctl.on_batch_result("b.jpg", ScanResult("ok", [read("96385074", "medium", "ocr")]))
+    act = ctl.review("96385074", "96385075")
+    assert act == Status("Número inválido: confira os dígitos.", "danger")
+    assert [(r.code, r.confidence) for r in ctl.history.records] == [("96385074", "conferir")]
+
+
+def test_review_confirms_in_place(ctl):
+    ctl.start_batch()
+    ctl.on_batch_result("a.jpg", ScanResult("ok", [read("7891000315507")]))
+    ctl.on_batch_result("b.jpg", ScanResult("ok", [read("96385074", "medium", "ocr")]))
+    act = ctl.review("96385074", "96385074")
+    assert act == Copied("96385074", "GTIN conferido e copiado: 96385074")
+    assert [(r.code, r.confidence) for r in ctl.history.records] == [("7891000315507", "high"), ("96385074", "medium")]
+    assert ctl.copied == ["96385074"]
+
+
+def test_batch_summary_reports_save_failure(ctl, monkeypatch):
+    monkeypatch.setattr(ctl.history, "save", lambda: False)
+    ctl.start_batch()
+    ctl.on_batch_result("a.jpg", ScanResult("ok", [read("7891000315507")]))
+    assert "histórico não foi salvo" in ctl.batch_summary().text
+
+
+def test_batch_keeps_crop_for_review(ctl):
+    r = Read(code="96385074", method="ocr", confidence="medium", box=(0, 0, 1, 1), crop_png=b"PNGDATA")
+    ctl.start_batch()
+    ctl.on_batch_result("b.jpg", ScanResult("ok", [r]))
+    assert ctl.review_crop("96385074") == b"PNGDATA"
+    assert ctl.review_crop("7891000315507") == b""
+
+
+def test_copy_all_skips_unconfirmed(ctl):
+    ctl.start_batch()
+    ctl.on_batch_result("a.jpg", ScanResult("ok", [read("7891000315507")]))
+    ctl.on_batch_result("b.jpg", ScanResult("ok", [read("96385074", "medium", "ocr")]))
+    assert ctl.copy_all_codes() == (["7891000315507"], 1)
