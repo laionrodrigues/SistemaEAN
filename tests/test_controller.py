@@ -107,3 +107,18 @@ def test_save_failure_warns(ctl, monkeypatch):
     monkeypatch.setattr(ctl.history, "save", lambda: False)
     act = ctl.on_result("F8", ScanResult("ok", [read("7891000315507")]))
     assert act == Copied("7891000315507", "GTIN copiado: 7891000315507 (histórico não foi salvo; nova tentativa no próximo)")
+
+
+def test_clipboard_busy_is_reported_not_copied(tmp_path, monkeypatch):
+    monkeypatch.setenv("GTIN_DATA_DIR", str(tmp_path))
+    h = History()
+    h.load()
+
+    def busy(_):
+        raise OSError("área de transferência ocupada")
+
+    c = Controller(h, Settings(), busy)
+    act = c.on_result("F8", ScanResult("ok", [read("7891000315507")]))
+    assert act == Status("7891000315507 está na lista, mas NÃO foi copiado (área de transferência ocupada). "
+                         "Use 'Copiar selecionados'.", "danger")
+    assert [r.code for r in h.records] == ["7891000315507"]

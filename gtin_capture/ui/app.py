@@ -192,7 +192,7 @@ class GTINApp:
             self._show_windows(was_main)
             self._submit(Job("F8", img, "full", mon))
 
-        self.root.after(150, capture)
+        self.root.after(150, self._guard(capture))
 
     def scan_region(self, image: Image.Image | None = None, monitor: dict | None = None):
         if image is None and self._busy():
@@ -209,7 +209,7 @@ class GTINApp:
             self._submit(Job("Ctrl+F8", img.crop(ov.result), "region", mon))
 
         if image is not None:
-            self.root.after(50, lambda: select(image, monitor))
+            self.root.after(50, self._guard(lambda: select(image, monitor)))
             return
 
         def capture():
@@ -221,7 +221,7 @@ class GTINApp:
                 return
             select(img, mon)
 
-        self.root.after(150, capture)
+        self.root.after(150, self._guard(capture))
 
     def read_clipboard_image(self):
         if self._busy():
@@ -293,21 +293,41 @@ class GTINApp:
             self.set_status("Nenhuma leitura em andamento.", "normal")
 
     # ---------- resultados ----------
+    def _guard(self, fn):
+        """Embrulha callbacks do Tk: um erro vira status + log, nunca derruba o laço de eventos."""
+        def wrapper(*a, **k):
+            try:
+                return fn(*a, **k)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("erro em %s", getattr(fn, "__name__", fn))
+                self.set_status(f"Erro inesperado: {exc}. Detalhes no log.", "danger")
+        return wrapper
+
     def _poll(self):
         try:
-            while True:
+            self._poll_once()
+        except Exception as exc:  # noqa: BLE001 - o laço nunca pode parar
+            log.exception("erro no laço de eventos")
+            self.set_status(f"Erro inesperado: {exc}. Detalhes no log.", "danger")
+        finally:
+            self.root.after(100, self._poll)
+
+    def _poll_once(self):
+        handlers = {"scan_screen": self.scan_screen, "scan_region": self.scan_region,
+                    "cancel": self.cancel, "clipboard_image": self.read_clipboard_image}
+        while True:
+            try:
                 ev = self.hotkey_events.get_nowait()
-                {"scan_screen": self.scan_screen, "scan_region": self.scan_region,
-                 "cancel": self.cancel, "clipboard_image": self.read_clipboard_image}[ev]()
-        except queue.Empty:
-            pass
+            except queue.Empty:
+                break
+            self._guard(handlers[ev])()
         got = self.worker.poll()
         if got:
             job_id, result = got
             job = self.jobs.pop(job_id, None)
             if job is not None:
                 if job.source == "Importação":
-                    if result.status in ("cancelled", "timeout"):
+                    if result.status == "cancelled":
                         self.batch.clear()
                     else:
                         self.controller.on_batch_result(job.name, result)
@@ -315,7 +335,6 @@ class GTINApp:
                 else:
                     self._clear_timeout()
                     self._handle(job, result)
-        self.root.after(100, self._poll)
 
     def _handle(self, job: Job, result):
         action = self.controller.on_result(job.source, result)
