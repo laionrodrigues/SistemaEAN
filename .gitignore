@@ -6,4 +6,7 @@ build/out/
 testdata/
 *.log
 .superpowers/
+.benchv10.log
+.bench97.log
+.pyinstaller.log
 .pytest_cache/
