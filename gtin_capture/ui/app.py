@@ -312,6 +312,8 @@ class GTINApp:
 
     def cancel(self):
         if self.batch_active:
+            current = [j.name for j in self.jobs.values() if j.source == "Importação"]
+            self.controller.cancel_batch(current + [p.name for p in self.batch])
             self.batch.clear()
         if self.worker.busy:
             self.worker.cancel("cancelled")
