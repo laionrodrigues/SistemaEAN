@@ -77,7 +77,7 @@ def decode_whole(img: np.ndarray, cancel: Callable[[], bool]) -> tuple[dict[str,
     return votes, boxes
 
 
-def decode_crop(crop: np.ndarray, cancel: Callable[[], bool], early_stop: int = 3,
+def decode_crop(crop: np.ndarray, cancel: Callable[[], bool], early_stop: int = 2,
                 upce: set[str] | None = None) -> dict[str, int]:
     """Votos = número de FAMÍLIAS de variações que leram o código (não de variações).
 

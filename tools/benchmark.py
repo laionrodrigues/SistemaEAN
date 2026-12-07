@@ -157,6 +157,9 @@ def _scanner(engine: str):
         from tools.baseline_97 import scan_97
         return scan_97
     from gtin_capture.engine.pipeline import scan
+    from gtin_capture.platform.power import disable_power_throttling
+
+    disable_power_throttling()  # igual ao processo do motor no app
     return lambda img: scan(img, "full", lambda: False)
 
 

@@ -76,3 +76,20 @@ def test_upce_never_high():
     from gtin_capture.engine.decode import barcode_confidence
 
     assert barcode_confidence({"042100005264": 5}, upce={"042100005264"}) == ("042100005264", "medium")
+
+
+def test_clean_code_stops_after_few_variants(monkeypatch):
+    # duas famílias diferentes devem aparecer logo no início, para parar cedo
+    from gtin_capture.engine import decode
+
+    tried = []
+    real_read = decode._read
+
+    def counting(img, **k):
+        tried.append(1)
+        return real_read(img, **k)
+
+    monkeypatch.setattr(decode, "_read", counting)
+    votes = decode.decode_crop(_bgr(render_barcode("7891000315507", "EAN13")), NEVER)
+    assert votes == {"7891000315507": 2}
+    assert len(tried) <= 3

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -36,14 +37,41 @@ _kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
 _kernel32.GlobalUnlock.restype = wintypes.BOOL
 _kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
 _kernel32.GlobalFree.restype = wintypes.HGLOBAL
+_user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
+_user32.GetOpenClipboardWindow.restype = wintypes.HWND
+
+
+def sequence_number() -> int:
+    """Muda a cada cópia no Windows; permite checar o Ctrl+C sem abrir a área de transferência."""
+    return int(_user32.GetClipboardSequenceNumber())
 
 
 def _open() -> bool:
-    for _ in range(25):
+    for _ in range(60):  # até ~1,2 s: outros programas também abrem a área de transferência
         if _user32.OpenClipboard(None):
             return True
         time.sleep(0.02)
+    _log_busy()
     return False
+
+
+_last_busy_log = 0.0
+
+
+def _log_busy() -> None:
+    """Registra (no máximo 1x por minuto) quem está segurando a área de transferência."""
+    global _last_busy_log
+    now = time.monotonic()
+    if now - _last_busy_log < 60 and _last_busy_log:
+        return
+    _last_busy_log = now
+    err = ctypes.get_last_error()
+    hwnd = _user32.GetOpenClipboardWindow()
+    owner_pid = wintypes.DWORD(0)
+    if hwnd:
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner_pid))
+    log.warning("área de transferência ocupada há >1,2 s (erro %s, janela %s, pid %s, este pid %s)",
+                err, hwnd or "nenhuma", owner_pid.value or "?", os.getpid())
 
 
 def get_clipboard_text() -> str | None:

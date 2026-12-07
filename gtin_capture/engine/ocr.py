@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from typing import Callable
@@ -13,6 +14,8 @@ from .gtin import is_valid_gtin
 
 BAND_MARGIN_X = 0.15  # o 1º dígito do EAN-13 fica fora das barras, à esquerda
 WIDTH_RATIO = (0.45, 1.15)  # largura do texto / largura das barras (EAN-8 e fontes estreitas ~0.5)
+
+OCR_THREADS = max(1, min(4, os.cpu_count() or 1))  # mais threads só disputam núcleos lentos
 
 _ENGINE = None
 _LOCK = threading.Lock()
@@ -26,7 +29,9 @@ def get_engine():
         if _ENGINE is None:
             from rapidocr import RapidOCR
             try:
-                _ENGINE = RapidOCR(params={"Global.log_level": "error"})
+                _ENGINE = RapidOCR(params={"Global.log_level": "error",
+                                           "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS,
+                                           "EngineConfig.onnxruntime.inter_op_num_threads": 1})
             except Exception:
                 _ENGINE = RapidOCR()
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)

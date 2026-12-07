@@ -68,6 +68,7 @@ class GTINApp:
         self.batch: list[Path] = []
         self.batch_active = False
         self.last_clip_text = clipboard.get_clipboard_text()
+        self.last_clip_seq = clipboard.sequence_number()
         self.diag_dir = data_dir() / "diagnostic"
         cleanup_diagnostic(self.diag_dir)
 
@@ -485,7 +486,11 @@ class GTINApp:
 
     def _poll_clipboard(self):
         try:
-            text = clipboard.get_clipboard_text()
+            seq = clipboard.sequence_number()
+            if seq == self.last_clip_seq:
+                return  # nada novo: não abre a área de transferência (não atrapalha outros programas)
+            self.last_clip_seq = seq
+            text = clipboard.get_clipboard_text() if self.settings.clipboard_text_capture else None
             if text is not None and text != self.last_clip_text:
                 self.last_clip_text = text
                 status = self.controller.on_clipboard_text(text)
@@ -494,7 +499,8 @@ class GTINApp:
                     self.set_status(status.text, status.state)
         except Exception:
             log.exception("falha ao ler a área de transferência")
-        self.root.after(500, self._poll_clipboard)
+        finally:
+            self.root.after(500, self._poll_clipboard)
 
     def close(self):
         if not messagebox.askyesno("Fechar", "Fechar o GTIN Capture? Os atalhos F7/F8/F9 deixam de funcionar.", parent=self.floating):
