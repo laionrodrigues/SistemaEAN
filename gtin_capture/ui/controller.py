@@ -64,10 +64,15 @@ class Controller:
         self.last_copied = code
         self._set_clipboard(code)
 
-    def _accept(self, code: str, source: str, confidence: str) -> Copied:
+    def _accept(self, code: str, source: str, confidence: str) -> UiAction:
         added = self.history.add(Record(code=code, source=source, read_at=now_iso(), confidence=confidence))
         saved = self.history.save() if added else True
-        self._copy(code)
+        try:
+            self._copy(code)
+        except OSError:
+            # nunca dizer "copiado" quando não foi: o operador colaria o GTIN anterior
+            return Status(f"{code} está na lista, mas NÃO foi copiado (área de transferência ocupada). "
+                          "Use 'Copiar selecionados'.", "danger")
         text = f"GTIN copiado: {code}" if added else f"{code} já estava na lista — copiado."
         return Copied(code, text + ("" if saved else SAVE_FAILED))
 
