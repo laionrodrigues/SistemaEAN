@@ -1,0 +1,8 @@
+opencv-contrib-python-headless
+zxing-cpp
+rapidocr
+onnxruntime
+numpy
+pillow
+mss
+pywin32
