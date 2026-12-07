@@ -77,8 +77,9 @@ def _scan(image: Image.Image, mode: str, cancel: Callable[[], bool]) -> list[Rea
 
     if mode == "region":
         check()
-        votes = decode_crop(img, cancel)
-        conf = barcode_confidence(votes)
+        upce_r: set[str] = set()
+        votes = decode_crop(img, cancel, upce=upce_r)
+        conf = barcode_confidence(votes, upce_r)
         if conf:
             reads.append(Read(conf[0], "barcode", conf[1], (0, 0, w, h), _png(img)))
             if conf[1] == "high":
@@ -95,7 +96,8 @@ def _scan(image: Image.Image, mode: str, cancel: Callable[[], bool]) -> list[Rea
         check()
         crop = rectify(img, cand)
         box = _bbox(cand.quad, w, h)
-        conf = barcode_confidence(decode_crop(crop, cancel))
+        upce: set[str] = set()
+        conf = barcode_confidence(decode_crop(crop, cancel, upce=upce), upce)
         check()
         if conf:
             reads.append(Read(conf[0], "barcode", conf[1], box, _png(crop)))

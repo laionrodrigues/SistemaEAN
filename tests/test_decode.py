@@ -55,3 +55,24 @@ def test_decode_whole_returns_boxes():
 
 def test_cancel_returns_empty():
     assert decode_crop(_bgr(render_barcode("7891000315507", "EAN13")), lambda: True) == {}
+
+
+def test_votes_count_variant_families_not_variants(monkeypatch):
+    # "original" e "gray" são quase a mesma entrada: duas leituras nelas valem 1 voto
+    from gtin_capture.engine import decode
+
+    def fake_variants(crop):
+        yield "original", crop
+        yield "gray", crop
+
+    monkeypatch.setattr(decode, "variants", fake_variants)
+    monkeypatch.setattr(decode, "_read", lambda img, **k: [type("R", (), {"text": "7891000315507", "format": "EAN-13"})()])
+    votes = decode.decode_crop(np.zeros((40, 200, 3), np.uint8), NEVER)
+    assert votes == {"7891000315507": 1}
+    assert decode.barcode_confidence(votes) == ("7891000315507", "medium")
+
+
+def test_upce_never_high():
+    from gtin_capture.engine.decode import barcode_confidence
+
+    assert barcode_confidence({"042100005264": 5}, upce={"042100005264"}) == ("042100005264", "medium")

@@ -14,6 +14,23 @@ from .types import Confidence
 _FORMATS = (zxingcpp.BarcodeFormat.EANUPC, zxingcpp.BarcodeFormat.ITF)
 
 
+_BASE = {"original", "gray", "clahe", "unsharp", "deglare", "close_v"}
+_BINARY = {"otsu", "adaptive", "deglare_otsu"}
+
+
+def family(variant: str) -> str:
+    """Variações quase iguais formam uma família; só famílias diferentes contam como leituras independentes."""
+    if variant in _BASE:
+        return "base"
+    if variant in _BINARY:
+        return "binary"
+    return variant.split("_")[0]  # x2, x3, x4, half
+
+
+def _is_upce(result) -> bool:
+    return "UPCE" in str(getattr(result, "format", "")).upper().replace("-", "").replace("_", "")
+
+
 def _code_from(result, allow_upce: bool = True) -> str | None:
     text = str(getattr(result, "text", "") or "").strip()
     fmt = str(getattr(result, "format", "")).upper().replace("-", "").replace("_", "")
@@ -60,27 +77,32 @@ def decode_whole(img: np.ndarray, cancel: Callable[[], bool]) -> tuple[dict[str,
     return votes, boxes
 
 
-def decode_crop(crop: np.ndarray, cancel: Callable[[], bool], early_stop: int = 3) -> dict[str, int]:
-    """Cada variação que lê vale um voto. Para cedo quando um código tem votos suficientes."""
-    votes: dict[str, int] = {}
-    for _name, var in variants(crop):
+def decode_crop(crop: np.ndarray, cancel: Callable[[], bool], early_stop: int = 3,
+                upce: set[str] | None = None) -> dict[str, int]:
+    """Votos = número de FAMÍLIAS de variações que leram o código (não de variações).
+
+    Códigos lidos como UPC-E são anotados em `upce` (nunca passam de confiança média).
+    """
+    families: dict[str, set[str]] = {}
+    for name, var in variants(crop):
         if cancel():
             return {}
-        seen = set()
+        fam = family(name)
         for r in _read(var, try_rotate=True, try_downscale=True):
             code = _code_from(r)
-            if code and code not in seen:
-                seen.add(code)
-                votes[code] = votes.get(code, 0) + 1
-        if votes and max(votes.values()) >= early_stop and len(votes) == 1:
+            if code:
+                families.setdefault(code, set()).add(fam)
+                if upce is not None and _is_upce(r):
+                    upce.add(code)
+        if len(families) == 1 and len(next(iter(families.values()))) >= early_stop:
             break
-    return votes
+    return {code: len(f) for code, f in families.items()}
 
 
-def barcode_confidence(votes: dict[str, int]) -> tuple[str, Confidence] | None:
+def barcode_confidence(votes: dict[str, int], upce: set[str] | frozenset = frozenset()) -> tuple[str, Confidence] | None:
     if not votes:
         return None
     best = max(votes, key=lambda c: (votes[c], len(c)))
-    if len(votes) == 1 and votes[best] >= 2:
+    if len(votes) == 1 and votes[best] >= 2 and best not in upce:
         return best, "high"
     return best, "medium"
