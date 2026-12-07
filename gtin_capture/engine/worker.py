@@ -30,6 +30,7 @@ def _child_main(jobs: "mp.Queue", results: "mp.Queue") -> None:
         if job is None:
             return
         job_id, png, mode = job
+        results.put((job_id, "started"))  # o relógio do tempo limite começa aqui, depois do aquecimento
         try:
             if slow:
                 time.sleep(slow)
@@ -48,11 +49,37 @@ class EngineWorker:
         self._jobs = None
         self._results = None
         self._current: int | None = None
+        self._started_at: float | None = None
         self._pending: list[tuple[int, ScanResult]] = []
 
     @property
     def busy(self) -> bool:
         return self._current is not None
+
+    def running_for(self) -> float | None:
+        """Segundos desde que o processo do motor começou a ler o job atual (None se ainda não começou)."""
+        self._drain_started()
+        if self._current is None or self._started_at is None:
+            return None
+        return time.monotonic() - self._started_at
+
+    def _drain_started(self) -> None:
+        """Consome avisos de início; guarda resultados em _pending para o poll()."""
+        if self._results is None:
+            return
+        while True:
+            try:
+                job_id, payload = self._results.get_nowait()
+            except queue.Empty:
+                return
+            if job_id != self._current:
+                continue  # resposta de um job já cancelado
+            if payload == "started":
+                self._started_at = time.monotonic()
+            else:
+                self._current = None
+                self._started_at = None
+                self._pending.append((job_id, payload))
 
     def start(self) -> None:
         self._jobs = self._ctx.Queue()
@@ -79,32 +106,27 @@ class EngineWorker:
         if self._proc is None or not self._proc.is_alive():
             self._restart()
         self._current = job_id
+        self._started_at = None
         self._jobs.put((job_id, image_png, mode))
 
     def poll(self) -> tuple[int, ScanResult] | None:
+        self._drain_started()
         if self._pending:
             return self._pending.pop(0)
-        if self._results is None:
-            return None
-        try:
-            job_id, result = self._results.get_nowait()
-        except queue.Empty:
-            if self._current is not None and (self._proc is None or not self._proc.is_alive()):
-                job_id = self._current
-                self._current = None
-                log.error("processo do motor terminou inesperadamente")
-                self._restart()
-                return job_id, ScanResult("error", [], 0.0, "O motor de leitura parou; tente de novo.")
-            return None
-        if job_id != self._current:
-            return None  # resposta de um job já cancelado
-        self._current = None
-        return job_id, result
+        if self._current is not None and (self._proc is None or not self._proc.is_alive()):
+            job_id = self._current
+            self._current = None
+            self._started_at = None
+            log.error("processo do motor terminou inesperadamente")
+            self._restart()
+            return job_id, ScanResult("error", [], 0.0, "O motor de leitura parou; tente de novo.")
+        return None
 
     def cancel(self, reason: Literal["cancelled", "timeout"]) -> None:
         if self._current is None:
             return
         job_id, self._current = self._current, None
+        self._started_at = None
         self._restart()
         self._pending.append((job_id, ScanResult(reason, [], 0.0)))
 

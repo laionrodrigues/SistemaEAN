@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import logging
 import queue
+import time
 import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +64,7 @@ class GTINApp:
         self.job_seq = 0
         self.jobs: dict[int, Job] = {}
         self.timeout_job = None
+        self.capturing = False  # entre esconder as janelas e enviar a imagem (F8 / Ctrl+F8)
         self.batch: list[Path] = []
         self.batch_active = False
         self.last_clip_text = clipboard.get_clipboard_text()
@@ -140,10 +142,12 @@ class GTINApp:
 
     # ---------- disparo de leituras ----------
     def _busy(self) -> bool:
-        if self.worker.busy or self.batch_active:
+        if self.worker.busy or self.batch_active or self.capturing:
             self.set_status("Já existe uma leitura em andamento. F9 cancela.", "warning")
             return True
         return False
+
+    STARTUP_LIMIT_S = 90  # o motor precisa começar a ler em até 90 s (aquecimento num PC lento)
 
     def _submit(self, job: Job) -> None:
         self.job_seq += 1
@@ -151,18 +155,26 @@ class GTINApp:
         self.worker.submit(self.job_seq, _png(job.image), job.mode)
         if job.source != "Importação":
             self.set_status("Analisando imagem... F9 para cancelar.", "reading")
-            self._clear_timeout()
-            self.timeout_job = self.root.after(self.settings.timeout_s * 1000, self._on_timeout)
+        self._clear_timeout()
+        self._submitted_at = time.monotonic()
+        self.timeout_job = self.root.after(250, self._watch_timeout)
 
     def _clear_timeout(self):
         if self.timeout_job is not None:
             self.root.after_cancel(self.timeout_job)
             self.timeout_job = None
 
-    def _on_timeout(self):
+    def _watch_timeout(self):
+        """O tempo limite conta a partir do início real da leitura (não do aquecimento do motor)."""
         self.timeout_job = None
-        if self.worker.busy:
+        if not self.worker.busy:
+            return
+        running = self.worker.running_for()
+        waited = time.monotonic() - self._submitted_at
+        if (running is not None and running >= self.settings.timeout_s) or (running is None and waited >= self.STARTUP_LIMIT_S):
             self.worker.cancel("timeout")
+            return
+        self.timeout_job = self.root.after(250, self._watch_timeout)
 
     def _hide_windows(self):
         was_main = self.root.state() != "withdrawn"
@@ -179,6 +191,7 @@ class GTINApp:
     def scan_screen(self):
         if self._busy():
             return
+        self.capturing = True
         was_main = self._hide_windows()
 
         def capture():
@@ -186,23 +199,28 @@ class GTINApp:
                 img, mon = grab_monitor_under_pointer()
             except Exception as exc:
                 log.exception("falha na captura de tela")
-                self._show_windows(was_main)
                 self.set_status(f"Não foi possível capturar a tela: {exc}", "danger")
                 return
-            self._show_windows(was_main)
+            finally:
+                self.capturing = False
+                self._show_windows(was_main)
             self._submit(Job("F8", img, "full", mon))
 
         self.root.after(150, self._guard(capture))
 
     def scan_region(self, image: Image.Image | None = None, monitor: dict | None = None):
-        if image is None and self._busy():
+        if self._busy():
             return
+        self.capturing = True
         was_main = self._hide_windows()
 
         def select(img, mon):
-            ov = SelectionOverlay(self.root, img, mon)
-            self.root.wait_window(ov)
-            self._show_windows(was_main)
+            try:
+                ov = SelectionOverlay(self.root, img, mon)
+                self.root.wait_window(ov)
+            finally:
+                self.capturing = False
+                self._show_windows(was_main)
             if not ov.result:
                 self.set_status("Seleção cancelada.", "normal")
                 return
@@ -216,6 +234,7 @@ class GTINApp:
             try:
                 img, mon = grab_monitor_under_pointer()
             except Exception as exc:
+                self.capturing = False
                 self._show_windows(was_main)
                 self.set_status(f"Não foi possível capturar a tela: {exc}", "danger")
                 return

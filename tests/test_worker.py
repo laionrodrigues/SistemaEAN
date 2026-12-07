@@ -60,3 +60,24 @@ def test_worker_cancel_kills(monkeypatch):
         assert job == 8 and res.status == "ok"
     finally:
         w.stop()
+
+
+def test_running_for_counts_from_job_start(monkeypatch):
+    monkeypatch.setenv("GTIN_TEST_SLOW_SCAN", "30")
+    w = EngineWorker()
+    w.start()
+    try:
+        assert w.running_for() is None
+        w.submit(3, _png(scene()), "full")
+        end = time.time() + 60
+        while w.running_for() is None and time.time() < end:
+            assert w.poll() is None
+            time.sleep(0.05)
+        first = w.running_for()
+        assert first is not None and first < 5  # o relógio começa quando o motor começa a ler
+        time.sleep(0.5)
+        assert w.running_for() > first
+        w.cancel("timeout")
+        assert w.running_for() is None
+    finally:
+        w.stop()
