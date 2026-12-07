@@ -1,0 +1,15 @@
+# Versões fixas: o par opencv-contrib/opencv-headless precisa ser da mesma versão
+opencv-contrib-python-headless==5.1.0.95
+opencv-python-headless==5.1.0.95
+zxing-cpp==3.2.1
+rapidocr==3.10.0
+onnxruntime==1.32.0
+shapely==2.2.0
+pyclipper==1.4.0
+tqdm==4.70.1
+omegaconf==2.4.0
+PyYAML==6.0.4
+numpy==2.5.5
+pillow==13.0.0
+mss==10.2.0
+tkinterdnd2==0.7.0
