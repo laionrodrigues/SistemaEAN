@@ -1,0 +1,78 @@
+import queue
+import sys
+
+import pytest
+from PIL import Image
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+
+from gtin_capture.platform import clipboard  # noqa: E402
+from gtin_capture.platform.hotkeys import VK_F8, HotkeyManager  # noqa: E402
+from gtin_capture.platform.screen import monitor_at  # noqa: E402
+
+LEFT = {"left": -1920, "top": 0, "width": 1920, "height": 1080}
+MAIN = {"left": 0, "top": 0, "width": 2560, "height": 1440}
+ABOVE = {"left": 0, "top": -1080, "width": 1920, "height": 1080}
+
+
+def test_monitor_negative_coords():
+    assert monitor_at([MAIN, LEFT, ABOVE], -500, 300) == LEFT
+    assert monitor_at([MAIN, LEFT, ABOVE], 100, -20) == ABOVE
+    assert monitor_at([MAIN, LEFT, ABOVE], 100, 100) == MAIN
+
+
+def test_monitor_fallback_first():
+    assert monitor_at([MAIN, LEFT], 99999, 99999) == MAIN
+
+
+@pytest.fixture
+def saved_clipboard():
+    before = clipboard.get_clipboard_text()
+    yield
+    if before is not None:
+        clipboard.set_clipboard_text(before)
+
+
+def test_clipboard_text_roundtrip(saved_clipboard):
+    clipboard.set_clipboard_text("7891000315507")
+    assert clipboard.get_clipboard_text() == "7891000315507"
+
+
+def test_clipboard_image_none_when_text(saved_clipboard):
+    clipboard.set_clipboard_text("só texto")
+    assert clipboard.get_clipboard_image() is None
+
+
+def test_clipboard_file_list(tmp_path, monkeypatch):
+    png = tmp_path / "foto.png"
+    Image.new("RGB", (40, 30), "red").save(png)
+    monkeypatch.setattr(clipboard, "_grab", lambda: [str(tmp_path / "a.txt"), str(png)])
+    img = clipboard.get_clipboard_image()
+    assert img is not None and img.size == (40, 30)
+
+
+def test_clipboard_grab_error_returns_none(monkeypatch):
+    def boom():
+        raise OSError("clipboard ocupado")
+
+    monkeypatch.setattr(clipboard, "_grab", boom)
+    assert clipboard.get_clipboard_image() is None
+
+
+class _FakeUser32:
+    def RegisterHotKey(self, *args):
+        return 0
+
+
+def test_hotkey_conflict_message():
+    m = HotkeyManager(queue.Queue())
+    m._user32 = _FakeUser32()
+    m._last_error = lambda: 1409
+    assert m._register(2, 0, VK_F8, "F8") == "F8 já está registrado por outro programa ou por outra instância do GTIN Capture."
+
+
+def test_hotkey_other_error_message():
+    m = HotkeyManager(queue.Queue())
+    m._user32 = _FakeUser32()
+    m._last_error = lambda: 5
+    assert m._register(2, 0, VK_F8, "F8") == "Não foi possível registrar F8 (erro do Windows 5)."
