@@ -101,3 +101,23 @@ def test_open_failure_is_logged(monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="gtin.clipboard"):
         assert clipboard.get_clipboard_text() is None
     assert any("área de transferência" in r.message for r in caplog.records)
+
+
+def test_clipboard_file_too_large_is_reported(tmp_path, monkeypatch):
+    from gtin_capture.imageio import ImageTooLarge
+
+    png = tmp_path / "enorme.png"
+    Image.new("RGB", (300, 300), "red").save(png)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    monkeypatch.setattr(clipboard, "_grab", lambda: [str(png)])
+    with pytest.raises(ImageTooLarge):
+        clipboard.get_clipboard_image()
+
+
+def test_clipboard_image_keeps_exif_rotation(tmp_path, monkeypatch):
+    p = tmp_path / "celular.jpg"
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (400, 200), "white").save(p, "JPEG", exif=exif.tobytes())
+    monkeypatch.setattr(clipboard, "_grab", lambda: [str(p)])
+    assert clipboard.get_clipboard_image().size == (200, 400)

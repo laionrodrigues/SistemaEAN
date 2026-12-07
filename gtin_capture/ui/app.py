@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 
 from .. import __version__
 from ..engine.gtin import is_valid_gtin
+from ..imageio import ImageTooLarge, load_image
 from ..engine.worker import EngineWorker
 from ..platform import clipboard
 from ..platform.hotkeys import HotkeyManager
@@ -246,7 +247,11 @@ class GTINApp:
     def read_clipboard_image(self):
         if self._busy():
             return
-        img = clipboard.get_clipboard_image()
+        try:
+            img = clipboard.get_clipboard_image()
+        except ImageTooLarge:
+            self.set_status("A imagem copiada é grande demais para abrir. Reduza a imagem e tente de novo.", "danger")
+            return
         if img is None:
             self.set_status(NO_IMAGE, "warning")
             return
@@ -262,8 +267,10 @@ class GTINApp:
             if self._busy():
                 return
             try:
-                with Image.open(paths[0]) as im:
-                    img = im.convert("RGB")
+                img = load_image(paths[0])
+            except ImageTooLarge:
+                self.set_status(f"{paths[0].name} é grande demais para abrir. Reduza a imagem e tente de novo.", "danger")
+                return
             except Exception:
                 self.set_status(f"Não foi possível abrir {paths[0].name}.", "danger")
                 return
@@ -292,8 +299,7 @@ class GTINApp:
             done = self.batch_total - len(self.batch)
             self.set_status(f"Analisando {done}/{self.batch_total}: {p.name}... F9 para parar.", "reading")
             try:
-                with Image.open(p) as im:
-                    img = im.convert("RGB")
+                img = load_image(p)
             except Exception:
                 self.controller.on_batch_result(p.name, _not_read())
                 continue
