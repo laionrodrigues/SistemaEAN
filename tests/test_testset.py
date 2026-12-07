@@ -27,3 +27,14 @@ def test_diagnostic_cleanup_keeps_recent(tmp_path):
     os.utime(old, (eight_days, eight_days))
     cleanup_diagnostic(tmp_path, days=7)
     assert not old.exists() and new.exists()
+
+
+def test_same_timestamp_does_not_overwrite(tmp_path, monkeypatch):
+    from gtin_capture.storage import testset
+
+    monkeypatch.setattr(testset, "_stamp", lambda: "20261207-120000-000000")
+    img = Image.new("RGB", (20, 20), "white")
+    a, b = save_diagnostic(tmp_path, img), save_diagnostic(tmp_path, img)
+    c, d = save_for_test(tmp_path, img, ""), save_for_test(tmp_path, img, "")
+    assert a != b and c != d
+    assert all(p.exists() for p in (a, b, c, d))
