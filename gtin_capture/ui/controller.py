@@ -51,6 +51,7 @@ class _Batch:
     review: int = 0
     unread: list[str] = field(default_factory=list)
     save_failed: bool = False
+    skipped: list[str] | None = None  # preenchido quando o operador interrompe com F9
 
 
 class Controller:
@@ -120,16 +121,23 @@ class Controller:
         if not self.history.save():
             self._batch.save_failed = True
 
+    def cancel_batch(self, remaining: list[str]) -> None:
+        self._batch.skipped = list(remaining)
+
+    @staticmethod
+    def _names(names: list[str]) -> str:
+        return ", ".join(names[:5]) + ("…" if len(names) > 5 else "")
+
     def batch_summary(self) -> Status:
         b = self._batch
-        text = f"Importação concluída: {b.new} novo(s), {b.review} a conferir, {len(b.unread)} não lido(s)"
-        if b.unread:
-            shown = ", ".join(b.unread[:5]) + ("…" if len(b.unread) > 5 else "")
-            text += f": {shown}"
-        text = text if b.unread else text + "."
+        head = "Importação interrompida (F9)" if b.skipped is not None else "Importação concluída"
+        text = f"{head}: {b.new} novo(s), {b.review} a conferir, {len(b.unread)} não lido(s)"
+        text += f": {self._names(b.unread)}" if b.unread else "."
+        if b.skipped:
+            text += f" {len(b.skipped)} não processado(s): {self._names(b.skipped)}"
         if b.save_failed:
             text += SAVE_FAILED
-        state = "warning" if (b.review or b.unread or b.save_failed) else "success"
+        state = "warning" if (b.review or b.unread or b.save_failed or b.skipped is not None) else "success"
         return Status(text, state)
 
     def review_crop(self, code: str) -> bytes:

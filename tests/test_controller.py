@@ -162,3 +162,12 @@ def test_copy_all_skips_unconfirmed(ctl):
     ctl.on_batch_result("a.jpg", ScanResult("ok", [read("7891000315507")]))
     ctl.on_batch_result("b.jpg", ScanResult("ok", [read("96385074", "medium", "ocr")]))
     assert ctl.copy_all_codes() == (["7891000315507"], 1)
+
+
+def test_cancelled_batch_summary_lists_skipped(ctl):
+    ctl.start_batch()
+    ctl.on_batch_result("a.jpg", ScanResult("ok", [read("7891000315507")]))
+    ctl.cancel_batch(["b.jpg", "c.jpg"])
+    s = ctl.batch_summary()
+    assert s == Status("Importação interrompida (F9): 1 novo(s), 0 a conferir, 0 não lido(s). "
+                       "2 não processado(s): b.jpg, c.jpg", "warning")
