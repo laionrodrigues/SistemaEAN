@@ -59,3 +59,31 @@ def test_opencv_detection_kept_on_blur(first30, name):
 def test_hard_images_read(first30, name):
     res, expected = _scan(first30, name)
     assert res.status == "ok" and normalize14(res.reads[0].code) == normalize14(expected)
+
+
+@pytest.fixture(scope="module")
+def hard_set(tmp_path_factory):
+    d = tmp_path_factory.mktemp("syn100")
+    make_dataset(d, n=100, seed=1234)
+    return d
+
+
+@pytest.mark.parametrize("name", ["0053.jpg", "0092.jpg"])
+def test_blurred_thumbnail_is_candidate(hard_set, name):
+    # código borrado/reduzido tem poucas alternâncias visíveis (14–22); era descartado
+    from gtin_capture.engine.detect import find_candidates
+    from gtin_capture.engine.preprocess import prepare
+
+    assert find_candidates(prepare(Image.open(hard_set / name)), NEVER)
+
+
+@pytest.mark.ocr
+def test_last_resort_weak_candidates(hard_set):
+    # 0049: borrão forte + reflexo, nota 0,15; só a segunda passada (regiões fracas) acha
+    import csv as _csv
+
+    rows = {r["file"]: r for r in _csv.DictReader(open(hard_set / "labels.csv", encoding="utf-8"))}
+    res = pipeline.scan(Image.open(hard_set / "0049.jpg").convert("RGB"), "full", NEVER)
+    assert res.status == "ok"
+    assert normalize14(res.reads[0].code) == normalize14(rows["0049.jpg"]["gtin"])
+    assert res.reads[0].confidence == "medium"

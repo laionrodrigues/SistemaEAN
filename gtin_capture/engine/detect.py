@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 MIN_SCORE = 0.45
+WEAK_MIN_SCORE = 0.1  # segunda passada, só quando nada foi encontrado
 OPENCV_MIN_SCORE = 0.6
 _WORK_SIDE = 1200
 
@@ -76,11 +77,12 @@ def _score_quad(gray_s, tensors, quad_s, base: float) -> tuple[float, float]:
         return 0.0, 0.0
     theta, coh = _orientation(*tensors, mask)
     trans = _transitions(gray_s, quad_s, theta)
-    bar_factor = min(1.0, trans / 40.0)
+    bar_factor = min(1.0, trans / 20.0)  # fotos borradas/reduzidas mostram ~15–25 alternâncias
     return theta, base * coh * bar_factor
 
 
-def find_candidates(img: np.ndarray, cancel: Callable[[], bool], max_candidates: int = 6) -> list[Candidate]:
+def find_candidates(img: np.ndarray, cancel: Callable[[], bool], max_candidates: int = 6,
+                    min_score: float = MIN_SCORE) -> list[Candidate]:
     if cancel():
         return []
     h, w = img.shape[:2]
@@ -132,7 +134,7 @@ def find_candidates(img: np.ndarray, cancel: Callable[[], bool], max_candidates:
     found.sort(key=lambda f: -f[2])
     kept: list[Candidate] = []
     for quad, theta, sc in found:
-        if sc < MIN_SCORE:
+        if sc < min_score:
             continue
         full = quad / s
         if all(_iou(full, k.quad) < 0.4 for k in kept):

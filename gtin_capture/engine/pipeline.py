@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .decode import barcode_confidence, decode_crop, decode_whole
-from .detect import Candidate, bars_box, find_candidates, rectify
+from .detect import WEAK_MIN_SCORE, Candidate, _iou, bars_box, find_candidates, rectify
 from .gtin import normalize14
 from .ocr import ocr_band
 from .preprocess import prepare
@@ -109,6 +109,22 @@ def _scan(image: Image.Image, mode: str, cancel: Callable[[], bool]) -> list[Rea
             check()
             if code:
                 reads.append(Read(code, "ocr", "medium", box, _png(crop)))
+
+    if not reads:
+        # último recurso (como a 9.7): regiões fracas que a 1ª passada descartou; resultado sempre "média"
+        seen = [c.quad for c in cands]
+        weak = [c for c in find_candidates(img, cancel, max_candidates=8, min_score=WEAK_MIN_SCORE)
+                if all(_iou(c.quad, q) < 0.4 for q in seen)][:3]
+        for cand in weak:
+            check()
+            crop = rectify(img, cand)
+            box = _bbox(cand.quad, w, h)
+            conf = barcode_confidence(decode_crop(crop, cancel))
+            check()
+            code = conf[0] if conf else ocr_band(crop, bars_box(crop), cancel)
+            check()
+            if code:
+                reads.append(Read(code, "barcode" if conf else "ocr", "medium", box, _png(crop)))
     return reads
 
 
