@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,8 @@ class History:
     def __init__(self) -> None:
         self.records: list[Record] = []
         self._keys: set[str] = set()
+        # True quando o arquivo existe mas não pôde ser lido/preservado: nunca sobrescrever
+        self.save_disabled = False
 
     @property
     def path(self) -> Path:
@@ -62,7 +65,15 @@ class History:
             legacy = data_dir() / LEGACY_FILE
             if legacy.exists():
                 try:
-                    items = json.loads(legacy.read_text(encoding="utf-8"))
+                    raw = legacy.read_bytes()
+                    for enc in ("utf-8-sig", "cp1252"):
+                        try:
+                            items = json.loads(raw.decode(enc))
+                            break
+                        except (UnicodeDecodeError, json.JSONDecodeError):
+                            items = None
+                    if not isinstance(items, list):
+                        raise ValueError("history.json da 9.7 ilegível")
                     imported = [Record(code=str(i.get("code", "")), source="9.7", read_at="", confidence="high")
                                 for i in items if isinstance(i, dict) and is_valid_gtin(str(i.get("code", "")))]
                     self._set(imported)
@@ -72,8 +83,24 @@ class History:
                     log.exception("falha ao importar history.json da 9.7")
                     warnings.append("Não foi possível importar o histórico da versão 9.7.")
             return warnings
+        text = None
+        for attempt in range(5):
+            try:
+                text = path.read_text(encoding="utf-8")
+                break
+            except UnicodeDecodeError:
+                text = path.read_bytes().decode("utf-8", errors="replace")
+                break
+            except OSError:
+                log.warning("histórico em uso (tentativa %d)", attempt + 1)
+                time.sleep(0.2)
+        if text is None:
+            self.save_disabled = True
+            warnings.append("O histórico não pôde ser lido (arquivo em uso por outro programa). "
+                            "A lista desta sessão NÃO será salva; feche e abra o programa de novo.")
+            return warnings
         try:
-            self._set(_parse(path.read_text(encoding="utf-8")))
+            self._set(_parse(text))
             return warnings
         except Exception:
             log.exception("history_v10.json corrompido")
@@ -83,6 +110,10 @@ class History:
             os.replace(path, corrupt)
         except OSError:
             log.exception("não foi possível renomear o histórico corrompido")
+            self.save_disabled = True
+            warnings.append("Histórico corrompido e não foi possível guardá-lo à parte. "
+                            "A lista desta sessão NÃO será salva, para não apagar o arquivo.")
+            return warnings
         bak = path.with_name(path.name + ".bak")
         if bak.exists():
             try:
@@ -115,6 +146,8 @@ class History:
         self.records, self._keys = [], set()
 
     def save(self) -> bool:
+        if self.save_disabled:
+            return False
         try:
             text = json.dumps([asdict(r) for r in self.records], ensure_ascii=False, indent=2)
             atomic_write_text(self.path, text)

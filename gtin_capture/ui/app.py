@@ -409,38 +409,56 @@ class GTINApp:
         rec = self.history.records[idx[0]]
         if rec.confidence != "conferir":
             return
-        dlg = ConfirmDialog(self.root, rec.code, b"", "barcode")
+        crop = self.controller.review_crop(rec.code)
+        dlg = ConfirmDialog(self.root, rec.code, crop, "ocr" if crop else "barcode")
         self.root.wait_window(dlg)
         if dlg.result and dlg.result[0] == "confirm":
-            self.history.remove([rec.code])
-            self._apply(self.controller.confirm(dlg.result[1], rec.source))
+            self._apply(self.controller.review(rec.code, dlg.result[1]))
+            self.refresh_list()
+
+    def _copy_codes(self, codes, extra=""):
+        try:
+            self._set_clipboard("\r\n".join(codes))
+        except OSError:
+            self.set_status("NÃO copiado: área de transferência ocupada. Tente de novo.", "danger")
+            return
+        self.set_status(f"{len(codes)} GTIN(s) copiado(s).{extra}", "warning" if extra else "success")
 
     def copy_selected(self):
-        codes = [self.history.records[i].code for i in self.main.selected_indices()]
-        if codes:
-            self._set_clipboard("\n".join(codes))
-            self.set_status(f"{len(codes)} GTIN(s) copiado(s).", "success")
+        recs = [self.history.records[i] for i in self.main.selected_indices()]
+        pending = sum(r.confidence == "conferir" for r in recs)
+        if recs:
+            self._copy_codes([r.code for r in recs],
+                             f" Atenção: {pending} ainda a conferir." if pending else "")
 
     def copy_all(self):
-        codes = [r.code for r in self.history.records]
+        codes, skipped = self.controller.copy_all_codes()
         if codes:
-            self._set_clipboard("\n".join(codes))
-            self.set_status(f"{len(codes)} GTIN(s) copiado(s).", "success")
+            self._copy_codes(codes, f" {skipped} item(ns) ⚠ a conferir ficaram de fora." if skipped else "")
+        elif skipped:
+            self.set_status("Todos os itens estão ⚠ a conferir: dê duplo clique para conferir.", "warning")
+
+    def _save_history(self) -> bool:
+        if self.history.save():
+            return True
+        self.set_status("Não foi possível salvar o histórico (arquivo em uso?). A lista continua aberta; "
+                        "nova tentativa no próximo salvamento.", "danger")
+        return False
 
     def remove_selected(self):
         idx = self.main.selected_indices()
         if not idx:
             return
         self.history.remove([self.history.records[i].code for i in idx])
-        self.history.save()
+        self._save_history()
         self.refresh_list()
 
     def clear_list(self):
         if self.history.records and messagebox.askyesno("Limpar lista", "Deseja apagar todos os GTINs?", parent=self.root):
             self.history.clear()
-            self.history.save()
+            if self._save_history():
+                self.set_status("Lista limpa.", "normal")
             self.refresh_list()
-            self.set_status("Lista limpa.", "normal")
 
     def _toggle_clipboard(self, value: bool):
         self.settings.clipboard_text_capture = value
@@ -462,7 +480,18 @@ class GTINApp:
     def close(self):
         if not messagebox.askyesno("Fechar", "Fechar o GTIN Capture? Os atalhos F7/F8/F9 deixam de funcionar.", parent=self.floating):
             return
-        self.history.save()
+        while not self.history.save() and self.history.records:
+            if self.history.save_disabled:
+                if not messagebox.askyesno("Histórico não salvo",
+                                           "O histórico não pôde ser lido ao abrir, então a lista desta sessão não "
+                                           "será salva. Copie o que precisar antes. Fechar mesmo assim?",
+                                           parent=self.floating):
+                    return
+                break
+            if not messagebox.askretrycancel("Histórico não salvo",
+                                             "Não foi possível salvar o histórico (arquivo em uso?). Tentar de novo?",
+                                             parent=self.floating):
+                return
         self.hotkeys.stop()
         self.worker.stop()
         self.root.destroy()

@@ -50,6 +50,7 @@ class _Batch:
     new: int = 0
     review: int = 0
     unread: list[str] = field(default_factory=list)
+    save_failed: bool = False
 
 
 class Controller:
@@ -59,6 +60,7 @@ class Controller:
         self._set_clipboard = set_clipboard
         self.last_copied: str | None = None
         self._batch = _Batch()
+        self._review_crops: dict[str, bytes] = {}  # recortes dos itens "⚠ conferir" desta sessão
 
     def _copy(self, code: str) -> None:
         self.last_copied = code
@@ -114,7 +116,9 @@ class Controller:
                 self._batch.new += 1  # novos no total; os "a conferir" são parte deles
                 if conf == "conferir":
                     self._batch.review += 1
-        self.history.save()
+                    self._review_crops[r.code] = r.crop_png
+        if not self.history.save():
+            self._batch.save_failed = True
 
     def batch_summary(self) -> Status:
         b = self._batch
@@ -122,8 +126,42 @@ class Controller:
         if b.unread:
             shown = ", ".join(b.unread[:5]) + ("…" if len(b.unread) > 5 else "")
             text += f": {shown}"
-        state = "warning" if (b.review or b.unread) else "success"
-        return Status(text if b.unread else text + ".", state)
+        text = text if b.unread else text + "."
+        if b.save_failed:
+            text += SAVE_FAILED
+        state = "warning" if (b.review or b.unread or b.save_failed) else "success"
+        return Status(text, state)
+
+    def review_crop(self, code: str) -> bytes:
+        return self._review_crops.get(code, b"")
+
+    def copy_all_codes(self) -> tuple[list[str], int]:
+        """Códigos para 'Copiar todos': os "⚠ conferir" ficam de fora até serem conferidos."""
+        codes = [r.code for r in self.history.records if r.confidence != "conferir"]
+        return codes, len(self.history.records) - len(codes)
+
+    def review(self, old_code: str, new_code: str) -> UiAction:
+        """Confirma um item "⚠ conferir" do lote: troca no lugar e só depois de validar."""
+        new_code = new_code.strip()
+        if not is_valid_gtin(new_code):
+            return Status("Número inválido: confira os dígitos.", "danger")
+        idx = next((i for i, r in enumerate(self.history.records) if r.code == old_code), None)
+        if idx is None:
+            return Status(f"{old_code} não está mais na lista.", "warning")
+        old = self.history.records[idx]
+        self.history.remove([old_code])
+        if not self.history.add(Record(code=new_code, source=old.source, read_at=old.read_at, confidence="medium")):
+            # o código corrigido já existia na lista: só copia
+            pass
+        else:
+            rec = self.history.records.pop()
+            self.history.records.insert(idx, rec)
+        saved = self.history.save()
+        try:
+            self._copy(new_code)
+        except OSError:
+            return Status(f"{new_code} conferido, mas NÃO foi copiado (área de transferência ocupada).", "danger")
+        return Copied(new_code, f"GTIN conferido e copiado: {new_code}" + ("" if saved else SAVE_FAILED))
 
     # --- Ctrl+C de texto ---
     def on_clipboard_text(self, text: str | None) -> Status | None:
