@@ -6,6 +6,7 @@ from typing import Callable, Union
 
 from ..engine.gtin import clean_clipboard_text, is_valid_gtin
 from ..engine.types import Read, ScanResult
+from ..storage.catalog import Catalog, Product
 from ..storage.history import History, Record, now_iso
 from ..storage.settings import Settings
 
@@ -17,6 +18,7 @@ SAVE_FAILED = " (histórico não foi salvo; nova tentativa no próximo)"
 class Copied:
     code: str
     text: str
+    product: Product | None = None  # impostos cadastrados para este GTIN, se houver
 
 
 @dataclass
@@ -55,8 +57,10 @@ class _Batch:
 
 
 class Controller:
-    def __init__(self, history: History, settings: Settings, set_clipboard: Callable[[str], None]) -> None:
+    def __init__(self, history: History, settings: Settings, set_clipboard: Callable[[str], None],
+                 catalog: Catalog | None = None) -> None:
         self.history = history
+        self.catalog = catalog
         self.settings = settings
         self._set_clipboard = set_clipboard
         self.last_copied: str | None = None
@@ -77,7 +81,13 @@ class Controller:
             return Status(f"{code} está na lista, mas NÃO foi copiado (área de transferência ocupada). "
                           "Use 'Copiar selecionados'.", "danger")
         text = f"GTIN copiado: {code}" if added else f"{code} já estava na lista — copiado."
-        return Copied(code, text + ("" if saved else SAVE_FAILED))
+        product = self.lookup(code)
+        if self.catalog is not None and product is None:
+            text += " · sem impostos cadastrados"
+        return Copied(code, text + ("" if saved else SAVE_FAILED), product)
+
+    def lookup(self, code: str) -> Product | None:
+        return self.catalog.get(code) if self.catalog is not None else None
 
     def on_result(self, source: str, result: ScanResult) -> UiAction:
         if result.status == "ok" and result.reads:
@@ -169,7 +179,8 @@ class Controller:
             self._copy(new_code)
         except OSError:
             return Status(f"{new_code} conferido, mas NÃO foi copiado (área de transferência ocupada).", "danger")
-        return Copied(new_code, f"GTIN conferido e copiado: {new_code}" + ("" if saved else SAVE_FAILED))
+        return Copied(new_code, f"GTIN conferido e copiado: {new_code}" + ("" if saved else SAVE_FAILED),
+                      self.lookup(new_code))
 
     # --- Ctrl+C de texto ---
     def on_clipboard_text(self, text: str | None) -> Status | None:

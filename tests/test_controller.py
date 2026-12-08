@@ -171,3 +171,40 @@ def test_cancelled_batch_summary_lists_skipped(ctl):
     s = ctl.batch_summary()
     assert s == Status("Importação interrompida (F9): 1 novo(s), 0 a conferir, 0 não lido(s). "
                        "2 não processado(s): b.jpg, c.jpg", "warning")
+
+
+@pytest.fixture
+def ctl_cat(tmp_path, monkeypatch):
+    from gtin_capture.storage.catalog import Catalog, validate
+
+    monkeypatch.setenv("GTIN_DATA_DIR", str(tmp_path))
+    h = History()
+    h.load()
+    cat = Catalog()
+    cat.load()
+    cat.upsert(validate({"gtin": "036000291452", "descricao": "Arroz", "ncm": "10063021", "icms_cst": "20"})[0])
+    copied = []
+    c = Controller(h, Settings(), copied.append, catalog=cat)
+    return c
+
+
+def test_copied_carries_product(ctl_cat):
+    act = ctl_cat.on_result("F8", ScanResult("ok", [read("0036000291452")]))
+    assert isinstance(act, Copied) and act.product is not None and act.product.icms_cst == "20"
+    assert act.text == "GTIN copiado: 0036000291452"
+
+
+def test_not_registered_status(ctl_cat):
+    act = ctl_cat.on_result("F8", ScanResult("ok", [read("7891000315507")]))
+    assert act.product is None
+    assert act.text == "GTIN copiado: 7891000315507 · sem impostos cadastrados"
+
+
+def test_lookup(ctl_cat):
+    assert ctl_cat.lookup("036000291452").descricao == "Arroz"
+    assert ctl_cat.lookup("7891000315507") is None
+
+
+def test_without_catalog_text_unchanged(ctl):
+    act = ctl.on_result("F8", ScanResult("ok", [read("7891000315507")]))
+    assert act.text == "GTIN copiado: 7891000315507" and act.product is None
