@@ -31,6 +31,13 @@ Cada computador guarda o seu próprio cadastro de impostos por GTIN.
 - **GTIN sem cadastro**: a mensagem diz *sem impostos cadastrados*. **$ IMPOSTOS DO ÚLTIMO GTIN** (janela flutuante) ou um duplo clique na lista abre o formulário. **Consultar NCM no portal (GTIN copiado)** copia o GTIN e abre o portal do SVRS (`dfe-portal.svrs.rs.gov.br/Nfe/Gtin`, que exige conta gov.br). O operador traz de lá o NCM e a descrição, preenche os impostos e salva.
 - Obrigatórios: GTIN, descrição e NCM (8 dígitos). CEST, CFOP, CSTs e cClassTrib são conferidos pelo número de dígitos. Alíquotas aceitam vírgula.
 - **$ Impostos** (janela principal) → **Exportar planilha…** gera um `.xlsx` com todo o cadastro. **Importar planilha…** lê um `.xlsx` com as mesmas colunas (precisa ter pelo menos GTIN, descrição e NCM na primeira linha) e mostra antes quantos produtos são novos, iguais e diferentes. Os diferentes só são atualizados se você confirmar. Para levar o cadastro de um computador para outro, exporte num e importe no outro.
+- A importação também aceita **JSON** (`.json`), com os mesmos nomes de campos da planilha. Formatos aceitos:
+  - uma lista de produtos: `[{"gtin": "7891000315507", "descricao": "ARROZ 5KG", "ncm": "10063021", "icms_cst": "20", "icms_aliquota": 19}]`
+  - a lista dentro de uma chave: `{"produtos": [ ... ]}`
+  - um objeto com o GTIN como chave: `{"7891000315507": {"descricao": "ARROZ 5KG", "ncm": "10063021"}}`
+  - impostos agrupados: `"icms": {"cst": "20", "aliquota": 19, "cfop": "5102"}`, `"pis": {"cst": "01", "aliquota": 1.65}`, `"ibs_cbs": {"cst": "000", "cClassTrib": "000001"}`
+
+  O próprio `catalogo_v10.json` de outro computador também pode ser importado. Escreva GTIN, NCM e CSTs **entre aspas** para não perder zeros à esquerda (se vierem como número, os zeros são completados).
 - No Excel, formate a coluna GTIN como **texto**. Se a coluna estiver como número, o GTIN também é aceito e os zeros à esquerda são completados. Valores com casas decimais são recusados, com o número da linha.
 
 ## Onde ficam os dados

@@ -17,7 +17,7 @@ from .. import __version__
 from ..engine.gtin import is_valid_gtin, normalize14
 from ..imageio import ImageTooLarge, load_image
 from ..storage.catalog import Catalog
-from ..storage.catalog_xlsx import apply_import, export_xlsx, read_xlsx, summary
+from ..storage.catalog_xlsx import apply_import, export_xlsx, read_import, summary
 from .product_form import CatalogWindow, ProductForm, ask_export_path, ask_import_path, to_initial
 from .tax_panel import TaxPanel
 from ..engine.worker import EngineWorker
@@ -229,9 +229,9 @@ class GTINApp:
         if not path:
             return
         try:
-            preview = read_xlsx(Path(path), self.catalog)
+            preview = read_import(Path(path), self.catalog)
         except Exception as exc:
-            messagebox.showerror("Importar planilha", f"Não foi possível ler a planilha: {exc}", parent=self.root)
+            messagebox.showerror("Importar planilha", f"Não foi possível ler o arquivo: {exc}", parent=self.root)
             return
         text = summary(preview)
         if preview.errors:

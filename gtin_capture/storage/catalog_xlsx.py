@@ -1,6 +1,7 @@
-"""Importar e exportar o cadastro de impostos em planilha Excel (.xlsx)."""
+"""Importar e exportar o cadastro de impostos: planilha Excel (.xlsx) ou arquivo JSON."""
 from __future__ import annotations
 
+import json
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +14,8 @@ from .catalog import _DIGITS, _RATES, FIELDS, LABELS, Catalog, Product, validate
 
 _ALIASES = {"codigo_barras": "gtin", "ean": "gtin", "codigo de barras": "gtin", "descricao do produto": "descricao",
             "cst icms": "icms_cst", "aliquota icms": "icms_aliquota", "cclasstrib": "c_class_trib",
-            "cst ibs/cbs": "cst_ibs_cbs", "obs": "observacao"}
+            "cst ibs/cbs": "cst_ibs_cbs", "obs": "observacao", "ibs_cbs cst": "cst_ibs_cbs",
+            "ibs/cbs cst": "cst_ibs_cbs", "ibscbs cst": "cst_ibs_cbs"}
 
 
 def _key(text) -> str:
@@ -22,7 +24,7 @@ def _key(text) -> str:
     return text.replace(" ", "_")
 
 
-def _cell(field_name: str, value, line: int, errors: list[str], number_format: str = "") -> str:
+def _cell(field_name: str, value, label: str, errors: list[str], number_format: str = "") -> str:
     if value is None:
         return ""
     if field_name in _RATES and isinstance(value, (int, float)) and "%" in (number_format or ""):
@@ -30,7 +32,8 @@ def _cell(field_name: str, value, line: int, errors: list[str], number_format: s
     if field_name == "gtin" and isinstance(value, (int, float)):
         # Excel guarda o número exato (até 15 dígitos); só os zeros à esquerda se perdem
         if isinstance(value, float) and not value.is_integer():
-            errors.append(f"Linha {line}: GTIN em formato numérico inválido; formate a coluna como texto.")
+            hint = "formate a coluna como texto" if label.startswith("Linha") else "escreva o GTIN entre aspas"
+            errors.append(f"{label}: GTIN em formato numérico inválido; {hint}.")
             return ""
         digits = str(int(value))
         # zeros à esquerda não mudam o dígito verificador: completa até o tamanho GTIN mais próximo
@@ -86,25 +89,37 @@ def _read_rows(ws, catalog: Catalog) -> ImportPreview:
     header = [_key(getattr(c, "value", None)) for c in next(rows, [])]
     if not {"gtin", "descricao", "ncm"} <= set(header):
         raise ValueError("A planilha precisa das colunas GTIN, descrição e NCM na primeira linha.")
+
+    def items():
+        for line, cells in enumerate(rows, start=2):
+            values = [getattr(c, "value", None) for c in cells]
+            if not values or all(v in (None, "") for v in values):
+                continue
+            yield f"Linha {line}", {name: (getattr(c, "value", None), getattr(c, "number_format", ""))
+                                    for name, c in zip(header, cells) if name in FIELDS}
+    return _build_preview(items(), catalog)
+
+
+def _build_preview(items, catalog: Catalog) -> ImportPreview:
+    """items: (rótulo da linha, {campo: (valor, formato do número)}) ou (rótulo, mensagem de erro)."""
     preview = ImportPreview()
     seen: set[str] = set()
-    for line, cells in enumerate(rows, start=2):
-        row = [getattr(c, "value", None) for c in cells]
-        if not row or all(v in (None, "") for v in row):
+    for label, raw in items:
+        if isinstance(raw, str):
+            preview.errors.append(f"{label}: {raw}")
             continue
         errors: list[str] = []
-        data = {name: _cell(name, getattr(c, "value", None), line, errors, getattr(c, "number_format", ""))
-                for name, c in zip(header, cells) if name in FIELDS}
+        data = {name: _cell(name, value, label, errors, fmt) for name, (value, fmt) in raw.items()}
         if errors:
             preview.errors.extend(errors)
             continue
         product, problems = validate(data)
         if product is None:
-            preview.errors.append(f"Linha {line}: " + " ".join(problems))
+            preview.errors.append(f"{label}: " + " ".join(problems))
             continue
         key = normalize14(product.gtin)
         if key in seen:
-            preview.errors.append(f"Linha {line}: GTIN {product.gtin} repetido na planilha; mantida a primeira linha.")
+            preview.errors.append(f"{label}: GTIN {product.gtin} repetido no arquivo; mantido o primeiro.")
             continue
         seen.add(key)
         current = catalog.get(product.gtin)
@@ -115,6 +130,71 @@ def _read_rows(ws, catalog: Catalog) -> ImportPreview:
         else:
             preview.changed.append((current, product))
     return preview
+
+
+def _field(outer: str, inner) -> str | None:
+    """Nome do campo para uma chave do JSON, inclusive agrupada: {"icms": {"cst": ...}} -> icms_cst."""
+    candidates = [_key(f"{outer} {inner}")] if outer else []
+    candidates.append(_key(inner))
+    for c in candidates:
+        c = _ALIASES.get(c, c)
+        if c in FIELDS:
+            return c
+    return None
+
+
+def _flatten(obj: dict, outer: str = "") -> dict:
+    out: dict = {}
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            for name, value in _flatten(v, _key(k)).items():
+                out.setdefault(name, value)
+        else:
+            name = _field(outer, k)
+            if name and name not in out:
+                out[name] = (v, "")
+    return out
+
+
+def _json_products(data):
+    """Aceita [produtos], {"produtos": [...]} (qualquer chave com lista) ou {"<gtin>": {...}}."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list) and any(isinstance(i, dict) for i in v)]
+        if lists:
+            return max(lists, key=len)
+        by_gtin = [(k, v) for k, v in data.items() if isinstance(v, dict) and str(k).strip().isdigit()]
+        if by_gtin:
+            return [{"gtin": k, **v} for k, v in by_gtin]
+        if _field("", "gtin") and any(_field("", k) == "gtin" for k in data):
+            return [data]
+    return []
+
+
+def read_json(path: Path, catalog: Catalog) -> ImportPreview:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSON inválido (linha {exc.lineno}, coluna {exc.colno}): {exc.msg}.") from None
+    products = _json_products(data)
+    if not products:
+        raise ValueError("O arquivo JSON não tem nenhum produto (esperado uma lista com GTIN, descrição e NCM).")
+
+    def items():
+        for n, item in enumerate(products, start=1):
+            if not isinstance(item, dict):
+                yield f"Item {n}", "não é um produto (esperado um objeto com GTIN, descrição e NCM)."
+                continue
+            yield f"Item {n}", _flatten(item)
+    return _build_preview(items(), catalog)
+
+
+def read_import(path: Path, catalog: Catalog) -> ImportPreview:
+    """Lê .json ou .xlsx (pela extensão) e monta a prévia da importação."""
+    if Path(path).suffix.lower() == ".json":
+        return read_json(path, catalog)
+    return read_xlsx(path, catalog)
 
 
 def apply_import(preview: ImportPreview, catalog: Catalog, include_changed: bool, actor: str) -> int:
@@ -137,4 +217,5 @@ def summary(preview: ImportPreview) -> str:
     return ", ".join(parts) + "."
 
 
-__all__ = ["ImportPreview", "export_xlsx", "read_xlsx", "apply_import", "summary", "LABELS"]
+__all__ = ["ImportPreview", "export_xlsx", "read_xlsx", "read_json", "read_import", "apply_import", "summary",
+           "LABELS"]

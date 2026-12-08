@@ -98,14 +98,15 @@ class CatalogWindow(tk.Toplevel):
                  fg=COLORS["text"], font=FONT).pack(padx=16, pady=(14, 8))
         row = tk.Frame(self, bg=BG)
         row.pack(padx=16, pady=(0, 14))
-        for text, fn in (("Novo produto", on_new), ("Importar planilha…", on_import), ("Exportar planilha…", on_export)):
+        for text, fn in (("Novo produto", on_new), ("Importar planilha/JSON…", on_import), ("Exportar planilha…", on_export)):
             button(row, text, lambda f=fn: (self.destroy(), f())).pack(side="left", padx=4)
         self.bind("<Escape>", lambda e: self.destroy())
 
 
 def ask_import_path(parent) -> str:
     return filedialog.askopenfilename(parent=parent, title="Importar cadastro de impostos",
-                                      filetypes=[("Planilha Excel", "*.xlsx")])
+                                      filetypes=[("Planilha Excel ou JSON", "*.xlsx *.json"),
+                                                 ("Planilha Excel", "*.xlsx"), ("JSON", "*.json")])
 
 
 def ask_export_path(parent) -> str:
