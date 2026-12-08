@@ -99,3 +99,41 @@ def test_missing_required_columns(tmp_path, catalog):
     sheet(tmp_path / "m.xlsx", [["x"]], header=("produto",))
     with pytest.raises(ValueError, match="GTIN, descrição e NCM"):
         read_xlsx(tmp_path / "m.xlsx", catalog)
+
+
+def test_duplicate_detected_with_and_without_leading_zero(tmp_path, catalog):
+    sheet(tmp_path / "d.xlsx", [["036000291452", "A", "10063021"], ["0036000291452", "B", "10063021"]],
+          header=["gtin", "descricao", "ncm"])
+    preview = read_xlsx(tmp_path / "d.xlsx", catalog)
+    assert [p.descricao for p in preview.new] == ["A"]
+    assert len(preview.errors) == 1 and "repetido" in preview.errors[0]
+
+
+def test_percent_formatted_rate_is_read_as_percent(tmp_path, catalog):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["gtin", "descricao", "ncm", "icms_aliquota", "pis_aliquota"])
+    ws.append(["7891000315507", "Arroz", "10063021", 0.18, 1.65])
+    ws["D2"].number_format = "0%"
+    wb.save(tmp_path / "p.xlsx")
+    p = read_xlsx(tmp_path / "p.xlsx", catalog).new[0]
+    assert p.icms_aliquota == "18"
+    assert p.pis_aliquota == "1.65"
+
+
+def test_numeric_code_fields_get_leading_zeros(tmp_path, catalog):
+    sheet(tmp_path / "z.xlsx", [["7891000315507", "Arroz", "10063021", 1, 1, 0, 1, 1]],
+          header=["gtin", "descricao", "ncm", "pis_cst", "cofins_cst", "cst_ibs_cbs", "c_class_trib",
+                  "natureza_receita"])
+    preview = read_xlsx(tmp_path / "z.xlsx", catalog)
+    assert preview.errors == []
+    p = preview.new[0]
+    assert (p.pis_cst, p.cofins_cst, p.cst_ibs_cbs, p.c_class_trib, p.natureza_receita) == \
+        ("01", "01", "000", "000001", "001")
+
+
+def test_header_error_releases_file(tmp_path, catalog):
+    sheet(tmp_path / "h.xlsx", [["x"]], header=["outra"])
+    with pytest.raises(ValueError):
+        read_xlsx(tmp_path / "h.xlsx", catalog)
+    (tmp_path / "h.xlsx").unlink()  # no Windows falha se o arquivo ainda estiver aberto

@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog
 from PIL import Image, ImageTk
 
 from .. import __version__
-from ..engine.gtin import is_valid_gtin
+from ..engine.gtin import is_valid_gtin, normalize14
 from ..imageio import ImageTooLarge, load_image
 from ..storage.catalog import Catalog
 from ..storage.catalog_xlsx import apply_import, export_xlsx, read_xlsx, summary
@@ -65,6 +65,7 @@ class GTINApp:
         self.catalog = Catalog()
         warnings += self.catalog.load()
         self.last_code: str | None = None
+        self.form: ProductForm | None = None
         self.controller = Controller(self.history, self.settings, self._set_clipboard, catalog=self.catalog)
         self.worker = EngineWorker()
         self.worker.start()
@@ -149,6 +150,8 @@ class GTINApp:
         self.last_code = action.code
         if action.product is not None:
             self.tax_panel.show(action.product)
+        else:
+            self.tax_panel.hide()  # nunca deixar à vista os impostos do GTIN anterior
 
     def _copy_tax_text(self, text: str) -> None:
         try:
@@ -171,19 +174,38 @@ class GTINApp:
         else:
             self.edit_product(None, code)
 
+    def _panel_is_for(self, gtin: str) -> bool:
+        shown = self.tax_panel.product
+        return self.tax_panel.is_open() and shown is not None and normalize14(shown.gtin) == normalize14(gtin)
+
     def edit_product(self, product, gtin: str = "") -> None:
-        form = ProductForm(self.root, to_initial(product, gtin), editing=product is not None,
-                           on_copy_gtin=lambda g: self._copy_tax_text_silent(g))
-        self.root.wait_window(form)
+        if self.form is not None and self.form.winfo_exists():
+            self.form.deiconify()
+            self.form.lift()
+            return
+        form = self.form = ProductForm(self.root, to_initial(product, gtin), editing=product is not None,
+                                       on_copy_gtin=lambda g: self._copy_tax_text_silent(g))
+        try:
+            self.root.wait_window(form)
+        finally:
+            self.form = None
         if form.result is None:
             return
         if form.result == "delete":
             self.catalog.delete(product.gtin)
-            self.tax_panel.hide()
+            if self._panel_is_for(product.gtin):
+                self.tax_panel.hide()
             msg = "Produto excluído do cadastro de impostos."
         else:
+            if product is None and form.result.gtin in self.catalog and not messagebox.askyesno(
+                    "Já cadastrado", f"O GTIN {form.result.gtin} já tem impostos cadastrados. Substituir?",
+                    parent=self.root):
+                return
             self.catalog.upsert(form.result, os.environ.get("USERNAME", ""))
-            self.tax_panel.show(form.result)
+            # Enquanto o formulário estava aberto, outra leitura pode ter acontecido (F7/F8):
+            # só mostra o painel se ele ainda é do GTIN atual.
+            if self.last_code is None or normalize14(self.last_code) == normalize14(form.result.gtin)                     or self._panel_is_for(form.result.gtin):
+                self.tax_panel.show(form.result)
             msg = f"Impostos de {form.result.gtin} salvos."
         if not self.catalog.save():
             msg = "O cadastro de impostos NÃO foi salvo (arquivo em uso ou corrompido). Veja o aviso ao abrir o programa."
@@ -258,6 +280,7 @@ class GTINApp:
     STARTUP_LIMIT_S = 90  # o motor precisa começar a ler em até 90 s (aquecimento num PC lento)
 
     def _submit(self, job: Job) -> None:
+        self.tax_panel.hide()  # nova leitura: o painel volta só se o novo GTIN tiver impostos
         self.job_seq += 1
         self.jobs[self.job_seq] = job
         self.worker.submit(self.job_seq, _png(job.image), job.mode)
@@ -288,6 +311,9 @@ class GTINApp:
         was_main = self.root.state() != "withdrawn"
         self.floating.withdraw()
         self.root.withdraw()
+        self.tax_panel.hide()
+        if self.form is not None and self.form.winfo_exists():
+            self.form.withdraw()
         return was_main
 
     def _show_windows(self, was_main):
@@ -295,6 +321,9 @@ class GTINApp:
         self.floating.lift()
         if was_main:
             self.root.deiconify()
+        if self.form is not None and self.form.winfo_exists():
+            self.form.deiconify()
+            self.form.lift()
 
     def scan_screen(self):
         if self._busy():
@@ -613,6 +642,7 @@ class GTINApp:
                 self.last_clip_text = text
                 status = self.controller.on_clipboard_text(text)
                 if status:
+                    self.tax_panel.hide()
                     self.refresh_list()
                     self.set_status(status.text, status.state)
         except Exception:

@@ -8,7 +8,8 @@ from pathlib import Path
 import openpyxl
 from openpyxl.styles import Font
 
-from .catalog import FIELDS, LABELS, Catalog, Product, validate
+from ..engine.gtin import normalize14
+from .catalog import _DIGITS, _RATES, FIELDS, LABELS, Catalog, Product, validate
 
 _ALIASES = {"codigo_barras": "gtin", "ean": "gtin", "codigo de barras": "gtin", "descricao do produto": "descricao",
             "cst icms": "icms_cst", "aliquota icms": "icms_aliquota", "cclasstrib": "c_class_trib",
@@ -21,9 +22,11 @@ def _key(text) -> str:
     return text.replace(" ", "_")
 
 
-def _cell(field_name: str, value, line: int, errors: list[str]) -> str:
+def _cell(field_name: str, value, line: int, errors: list[str], number_format: str = "") -> str:
     if value is None:
         return ""
+    if field_name in _RATES and isinstance(value, (int, float)) and "%" in (number_format or ""):
+        value = round(value * 100, 6)  # célula formatada como porcentagem: 18% vem como 0,18
     if field_name == "gtin" and isinstance(value, (int, float)):
         # Excel guarda o número exato (até 15 dígitos); só os zeros à esquerda se perdem
         if isinstance(value, float) and not value.is_integer():
@@ -37,10 +40,11 @@ def _cell(field_name: str, value, line: int, errors: list[str]) -> str:
                                                                                "icms_aliquota_reduzida"):
         value = int(value)
     text = str(value).strip()
-    if isinstance(value, int) and field_name == "ncm":
-        text = text.zfill(8)
-    if isinstance(value, int) and field_name == "cest":
-        text = text.zfill(7)
+    if isinstance(value, int) and field_name in _DIGITS:
+        # número no Excel perde zeros à esquerda: completa até o menor tamanho válido do campo
+        size = next((s for s in _DIGITS[field_name] if s >= len(text)), None)
+        if size:
+            text = text.zfill(size)
     return text
 
 
@@ -71,18 +75,26 @@ def export_xlsx(products: list[Product], path: Path) -> None:
 
 def read_xlsx(path: Path, catalog: Catalog) -> ImportPreview:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    ws = wb.active
-    rows = ws.iter_rows(values_only=True)
-    header = [_key(h) for h in next(rows, [])]
+    try:
+        return _read_rows(wb.active, catalog)
+    finally:
+        wb.close()
+
+
+def _read_rows(ws, catalog: Catalog) -> ImportPreview:
+    rows = ws.iter_rows()
+    header = [_key(getattr(c, "value", None)) for c in next(rows, [])]
     if not {"gtin", "descricao", "ncm"} <= set(header):
         raise ValueError("A planilha precisa das colunas GTIN, descrição e NCM na primeira linha.")
     preview = ImportPreview()
     seen: set[str] = set()
-    for line, row in enumerate(rows, start=2):
+    for line, cells in enumerate(rows, start=2):
+        row = [getattr(c, "value", None) for c in cells]
         if not row or all(v in (None, "") for v in row):
             continue
         errors: list[str] = []
-        data = {name: _cell(name, value, line, errors) for name, value in zip(header, row) if name in FIELDS}
+        data = {name: _cell(name, getattr(c, "value", None), line, errors, getattr(c, "number_format", ""))
+                for name, c in zip(header, cells) if name in FIELDS}
         if errors:
             preview.errors.extend(errors)
             continue
@@ -90,10 +102,11 @@ def read_xlsx(path: Path, catalog: Catalog) -> ImportPreview:
         if product is None:
             preview.errors.append(f"Linha {line}: " + " ".join(problems))
             continue
-        if product.gtin in seen:
+        key = normalize14(product.gtin)
+        if key in seen:
             preview.errors.append(f"Linha {line}: GTIN {product.gtin} repetido na planilha; mantida a primeira linha.")
             continue
-        seen.add(product.gtin)
+        seen.add(key)
         current = catalog.get(product.gtin)
         if current is None:
             preview.new.append(product)
@@ -101,7 +114,6 @@ def read_xlsx(path: Path, catalog: Catalog) -> ImportPreview:
             preview.same += 1
         else:
             preview.changed.append((current, product))
-    wb.close()
     return preview
 
 
