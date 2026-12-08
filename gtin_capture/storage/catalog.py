@@ -55,8 +55,8 @@ class Product:
     atualizado_em: str = ""
 
     def taxes(self) -> dict:
-        """Só os campos fiscais (para comparar dois cadastros do mesmo GTIN)."""
-        return {f: getattr(self, f) for f in FIELDS}
+        """Campos do produto sem o GTIN (para comparar dois cadastros do mesmo GTIN, com ou sem zeros à esquerda)."""
+        return {f: getattr(self, f) for f in FIELDS if f != "gtin"}
 
 
 def _clean(field: str, value) -> str:
