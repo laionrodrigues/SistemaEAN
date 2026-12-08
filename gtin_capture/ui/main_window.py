@@ -34,6 +34,8 @@ class MainWindow:
         button(bar, "▥  Ler GTIN da tela (F8)", actions["scan"], primary=True).pack(side="left", padx=8, pady=8)
         button(bar, "⧉  Ler imagem copiada (F7)", actions["clipboard_image"]).pack(side="left", padx=4, pady=8)
         button(bar, "＋  Importar imagens", actions["import"]).pack(side="left", padx=4, pady=8)
+        if "catalog" in actions:
+            button(bar, "$  Cadastro de impostos", actions["catalog"]).pack(side="left", padx=4, pady=8)
         self.clip_var = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="Capturar GTIN ao copiar com Ctrl+C", variable=self.clip_var,
                        command=lambda: actions["toggle_clipboard"](self.clip_var.get()),
@@ -72,10 +74,11 @@ class MainWindow:
         tk.Label(root, text="Dica: no WhatsApp Web, clique direito na foto → Copiar imagem → F7 lê a foto na resolução original.",
                  fg="#70839e", bg=c["bg"], font=("Segoe UI", 9)).pack(fill="x", padx=20, pady=(0, 10))
 
-    def render(self, records) -> None:
+    def render(self, records, has_taxes=lambda code: False) -> None:
         self.listbox.delete(0, tk.END)
         for r in records:
-            self.listbox.insert(tk.END, f"{r.code:<16}{r.source:<12}{SOURCE_LABEL.get(r.confidence, '')}")
+            mark = "💲" if has_taxes(r.code) else "  "
+            self.listbox.insert(tk.END, f"{mark} {r.code:<16}{r.source:<12}{SOURCE_LABEL.get(r.confidence, '')}")
         n = len(records)
         self.count.configure(text=f"{n} GTIN" if n == 1 else f"{n} GTINs")
         if n:

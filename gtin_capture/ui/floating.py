@@ -9,13 +9,13 @@ BG = "#0b1421"
 
 
 class FloatingWindow(tk.Toplevel):
-    def __init__(self, master, logo, on_scan, on_clipboard_image, on_list, on_close):
+    def __init__(self, master, logo, on_scan, on_clipboard_image, on_list, on_close, on_taxes=None):
         super().__init__(master)
         self.title("Oriontax - GTIN")
         self.attributes("-topmost", True)
         self.resizable(False, False)
         self.configure(bg=BG)
-        self.geometry("300x178+20+180")
+        self.geometry("300x212+20+180")
         self.protocol("WM_DELETE_WINDOW", on_close)
 
         top = tk.Frame(self, bg=BG)
@@ -28,6 +28,8 @@ class FloatingWindow(tk.Toplevel):
 
         button(self, "▥  LER DA TELA   F8", on_scan, primary=True).pack(fill="x", padx=10, pady=(4, 2))
         button(self, "⧉  LER IMAGEM COPIADA   F7", on_clipboard_image).pack(fill="x", padx=10, pady=2)
+        if on_taxes is not None:
+            button(self, "$  IMPOSTOS DO ÚLTIMO GTIN", on_taxes).pack(fill="x", padx=10, pady=2)
 
         self.status = tk.Label(self, text="Pronto", fg=STATE_COLORS["normal"], bg=BG, font=FONT,
                                anchor="w", wraplength=280, justify="left")

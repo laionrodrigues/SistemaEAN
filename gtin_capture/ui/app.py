@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import queue
 import time
 import tkinter as tk
@@ -15,6 +16,10 @@ from PIL import Image, ImageTk
 from .. import __version__
 from ..engine.gtin import is_valid_gtin
 from ..imageio import ImageTooLarge, load_image
+from ..storage.catalog import Catalog
+from ..storage.catalog_xlsx import apply_import, export_xlsx, read_xlsx, summary
+from .product_form import CatalogWindow, ProductForm, ask_export_path, ask_import_path, to_initial
+from .tax_panel import TaxPanel
 from ..engine.worker import EngineWorker
 from ..platform import clipboard
 from ..platform.hotkeys import HotkeyManager
@@ -57,7 +62,10 @@ class GTINApp:
         self.settings = load_settings()
         self.history = History()
         warnings = self.history.load()
-        self.controller = Controller(self.history, self.settings, self._set_clipboard)
+        self.catalog = Catalog()
+        warnings += self.catalog.load()
+        self.last_code: str | None = None
+        self.controller = Controller(self.history, self.settings, self._set_clipboard, catalog=self.catalog)
         self.worker = EngineWorker()
         self.worker.start()
         self.hotkey_events: queue.Queue[str] = queue.Queue()
@@ -84,11 +92,12 @@ class GTINApp:
             "scan": self.scan_screen, "clipboard_image": self.read_clipboard_image, "import": self.import_images,
             "toggle_clipboard": self._toggle_clipboard, "copy_selected": self.copy_selected,
             "copy_all": self.copy_all, "remove": self.remove_selected, "clear": self.clear_list,
-            "review": self.review_selected,
+            "review": self.review_selected, "catalog": self.open_catalog,
         })
         self.main.clip_var.set(self.settings.clipboard_text_capture)
         self.floating = FloatingWindow(root, self.logo_float, self.scan_screen, self.read_clipboard_image,
-                                       self.show_main, self.close)
+                                       self.show_main, self.close, on_taxes=self.taxes_for_last)
+        self.tax_panel = TaxPanel(root, self._copy_tax_text, self.edit_product)
         root.protocol("WM_DELETE_WINDOW", self.hide_main)
         self._enable_drop()
         self.refresh_list()
@@ -132,7 +141,104 @@ class GTINApp:
         self.last_clip_text = text
 
     def refresh_list(self):
-        self.main.render(self.history.records)
+        self.main.render(self.history.records, has_taxes=lambda code: code in self.catalog)
+
+    # ---------- cadastro de impostos ----------
+    def _after_copy(self, action) -> None:
+        """Depois de copiar um GTIN: mostra os impostos cadastrados, se houver."""
+        self.last_code = action.code
+        if action.product is not None:
+            self.tax_panel.show(action.product)
+
+    def _copy_tax_text(self, text: str) -> None:
+        try:
+            self._set_clipboard(text)
+        except OSError:
+            self.set_status("Impostos NÃO copiados: área de transferência ocupada. Tente de novo.", "danger")
+            return
+        self.set_status("Impostos copiados. Cole na conversa do cliente.", "success")
+
+    def taxes_for_last(self) -> None:
+        if not self.last_code:
+            self.set_status("Leia um GTIN primeiro (F7 ou F8).", "warning")
+            return
+        self.open_taxes(self.last_code)
+
+    def open_taxes(self, code: str) -> None:
+        product = self.catalog.get(code)
+        if product is not None:
+            self.tax_panel.show(product)
+        else:
+            self.edit_product(None, code)
+
+    def edit_product(self, product, gtin: str = "") -> None:
+        form = ProductForm(self.root, to_initial(product, gtin), editing=product is not None,
+                           on_copy_gtin=lambda g: self._copy_tax_text_silent(g))
+        self.root.wait_window(form)
+        if form.result is None:
+            return
+        if form.result == "delete":
+            self.catalog.delete(product.gtin)
+            self.tax_panel.hide()
+            msg = "Produto excluído do cadastro de impostos."
+        else:
+            self.catalog.upsert(form.result, os.environ.get("USERNAME", ""))
+            self.tax_panel.show(form.result)
+            msg = f"Impostos de {form.result.gtin} salvos."
+        if not self.catalog.save():
+            msg = "O cadastro de impostos NÃO foi salvo (arquivo em uso ou corrompido). Veja o aviso ao abrir o programa."
+            self.set_status(msg, "danger")
+        else:
+            self.set_status(msg, "success")
+        self.refresh_list()
+
+    def _copy_tax_text_silent(self, text: str) -> None:
+        try:
+            self._set_clipboard(text)
+        except OSError:
+            pass
+
+    def open_catalog(self) -> None:
+        CatalogWindow(self.root, len(self.catalog.all()), lambda: self.edit_product(None),
+                      self.import_catalog, self.export_catalog)
+
+    def import_catalog(self) -> None:
+        path = ask_import_path(self.root)
+        if not path:
+            return
+        try:
+            preview = read_xlsx(Path(path), self.catalog)
+        except Exception as exc:
+            messagebox.showerror("Importar planilha", f"Não foi possível ler a planilha: {exc}", parent=self.root)
+            return
+        text = summary(preview)
+        if preview.errors:
+            shown = "\n".join(preview.errors[:8]) + ("\n…" if len(preview.errors) > 8 else "")
+            text += f"\n\nLinhas ignoradas:\n{shown}"
+        include = False
+        if preview.changed:
+            include = messagebox.askyesno("Importar planilha", text + f"\n\nAtualizar os {len(preview.changed)} "
+                                          "produto(s) com impostos diferentes do cadastro?", parent=self.root)
+        elif not preview.new:
+            messagebox.showinfo("Importar planilha", text, parent=self.root)
+            return
+        count = apply_import(preview, self.catalog, include, os.environ.get("USERNAME", ""))
+        if self.catalog.save():
+            self.set_status(f"Cadastro de impostos: {count} produto(s) importado(s). {summary(preview)}", "success")
+        else:
+            self.set_status("Importação NÃO salva: cadastro de impostos em uso ou corrompido.", "danger")
+        self.refresh_list()
+
+    def export_catalog(self) -> None:
+        path = ask_export_path(self.root)
+        if not path:
+            return
+        try:
+            export_xlsx(self.catalog.all(), Path(path))
+        except Exception as exc:
+            messagebox.showerror("Exportar planilha", f"Não foi possível salvar: {exc}", parent=self.root)
+            return
+        self.set_status(f"Cadastro de impostos exportado: {Path(path).name}", "success")
 
     def show_main(self):
         self.root.deiconify()
@@ -369,6 +475,7 @@ class GTINApp:
         if isinstance(action, Copied):
             self.refresh_list()
             self.set_status(action.text, "success")
+            self._after_copy(action)
         elif isinstance(action, Status):
             self.set_status(action.text, action.state)
         elif isinstance(action, NeedConfirm):
@@ -408,6 +515,7 @@ class GTINApp:
         if isinstance(action, Copied):
             self.refresh_list()
             self.set_status(action.text, "success")
+            self._after_copy(action)
         elif isinstance(action, Status):
             self.set_status(action.text, action.state)
 
@@ -436,6 +544,8 @@ class GTINApp:
             return
         rec = self.history.records[idx[0]]
         if rec.confidence != "conferir":
+            self.last_code = rec.code
+            self.open_taxes(rec.code)
             return
         crop = self.controller.review_crop(rec.code)
         dlg = ConfirmDialog(self.root, rec.code, crop, "ocr" if crop else "barcode")
