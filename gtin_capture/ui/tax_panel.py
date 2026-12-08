@@ -69,7 +69,8 @@ class TaxPanel:
 
     def _copy(self) -> None:
         if self.product:
-            self.on_copy(format_taxes(self.product))
+            # CRLF: o sistema de destino e o Bloco de Notas juntam linhas separadas só por \n
+            self.on_copy(format_taxes(self.product).replace("\n", "\r\n"))
 
     def hide(self) -> None:
         if self.win is not None and self.win.winfo_exists():

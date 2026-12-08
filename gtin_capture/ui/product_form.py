@@ -41,7 +41,7 @@ class ProductForm(tk.Toplevel):
             for i, name in enumerate(names):
                 r, c = row + i // 2, (i % 2) * 2
                 label = LABELS[name]
-                tk.Label(body, text=label[0].upper() + label[1:], bg=BG, fg=COLORS["muted"], font=FONT
+                tk.Label(body, text=label if label[1:2].isupper() else label[0].upper() + label[1:], bg=BG, fg=COLORS["muted"], font=FONT
                          ).grid(row=r, column=c, sticky="e", padx=(8, 4), pady=2)
                 var = tk.StringVar(value=str(initial.get(name, "")))
                 width = 46 if name in ("descricao", "observacao") else 18

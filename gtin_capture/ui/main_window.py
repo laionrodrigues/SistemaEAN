@@ -14,7 +14,7 @@ class MainWindow:
         self.root = root
         c = COLORS
         root.configure(bg=c["bg"])
-        root.geometry("900x620")
+        root.geometry("1000x620")
         root.minsize(720, 480)
 
         header = tk.Frame(root, bg=c["bg"])
@@ -35,7 +35,7 @@ class MainWindow:
         button(bar, "⧉  Ler imagem copiada (F7)", actions["clipboard_image"]).pack(side="left", padx=4, pady=8)
         button(bar, "＋  Importar imagens", actions["import"]).pack(side="left", padx=4, pady=8)
         if "catalog" in actions:
-            button(bar, "$  Cadastro de impostos", actions["catalog"]).pack(side="left", padx=4, pady=8)
+            button(bar, "$  Impostos", actions["catalog"]).pack(side="left", padx=4, pady=8)
         self.clip_var = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="Capturar GTIN ao copiar com Ctrl+C", variable=self.clip_var,
                        command=lambda: actions["toggle_clipboard"](self.clip_var.get()),
@@ -77,7 +77,7 @@ class MainWindow:
     def render(self, records, has_taxes=lambda code: False) -> None:
         self.listbox.delete(0, tk.END)
         for r in records:
-            mark = "💲" if has_taxes(r.code) else "  "
+            mark = "$" if has_taxes(r.code) else " "
             self.listbox.insert(tk.END, f"{mark} {r.code:<16}{r.source:<12}{SOURCE_LABEL.get(r.confidence, '')}")
         n = len(records)
         self.count.configure(text=f"{n} GTIN" if n == 1 else f"{n} GTINs")
