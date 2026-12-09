@@ -43,14 +43,9 @@ def expand_upce(code: str) -> str | None:
     return upca if is_valid_gtin(upca) else None
 
 
-_NCM_DOTTED = re.compile(r"\d{4}\.\d{2}\.\d{2}")
-
-
 def clean_clipboard_text(text: str) -> str | None:
     """Aceita o texto só se, sem espaços/pontos/hífens, for exatamente um GTIN."""
     if not isinstance(text, str):
         return None
-    if _NCM_DOTTED.fullmatch(text.strip()):
-        return None  # NCM copiado do portal (0000.00.00), não um GTIN
     cleaned = _SEPARATORS.sub("", text)
     return cleaned if is_valid_gtin(cleaned) else None
